@@ -47,7 +47,11 @@ estensioni. JIT e Increased Memory Limit facoltativi funzionano come per un IPA 
 - Le sources sono salvate per profilo dispositivo in `state/sources.json`.
 - Sono accettate solo sources e download `https://` (anche dopo i redirect); l'URL dell'IPA viene
   sempre letto dalla source dal server, mai inviato dal browser.
-- I download rispettano lo stesso limite di dimensione dei caricamenti (`ALTKEEPER_MAX_IPA_SIZE_MB`).
+- Sources e download non possono raggiungere indirizzi locali, di rete LAN o comunque privati
+  (controllo sull'indirizzo risolto e su ogni redirect). Per una source ospitata nella tua rete con
+  un certificato valido, imposta `ALTKEEPER_SOURCES_ALLOW_PRIVATE=1`.
+- I download rispettano lo stesso limite di dimensione dei caricamenti (`ALTKEEPER_MAX_IPA_SIZE_MB`)
+  e falliscono se per 60 secondi non arrivano dati.
 - Aggiungi solo sources di cui ti fidi: l'IPA viene firmato con il tuo Apple ID.
 
 ## Requisiti e stato del JIT

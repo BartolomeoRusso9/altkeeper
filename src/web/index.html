@@ -1819,6 +1819,7 @@ function render(s) {
     sourcesDevice = s.device.id;
     sourcesData = [];
     sourcesLoaded = false;
+    renderSources();
     loadSources(false);
   }
   if (!memoryLimitDefaultApplied && s.install_limits) {
@@ -2620,13 +2621,16 @@ function renderSources() {
   });
 }
 async function loadSources(force) {
+  const device = selectedDeviceId;
   try {
     const r = await api("/api/sources" + (force ? "?refresh=true" : ""));
+    // Drop a late answer for a device that is no longer selected.
+    if (device !== selectedDeviceId) return;
     sourcesData = r.sources || [];
     sourcesLoaded = true;
     renderSources();
   } catch (e) {
-    banner("source-error", e.message, "bad");
+    if (device === selectedDeviceId) banner("source-error", e.message, "bad");
   }
 }
 async function installFromSource(src, app) {

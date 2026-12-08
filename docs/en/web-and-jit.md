@@ -48,7 +48,11 @@ all its extensions. Optional JIT and Increased Memory Limit apply as for an uplo
 - Sources are saved per device profile in `state/sources.json`.
 - Only `https://` sources and downloads are accepted (also after redirects); the IPA URL is always
   read from the source by the server, never sent by the browser.
-- Downloads obey the same size limit as uploads (`ALTKEEPER_MAX_IPA_SIZE_MB`).
+- Sources and downloads cannot reach loopback, LAN or other private addresses (checked on the
+  resolved address and on every redirect). For a self-hosted source on your network with a valid
+  certificate, set `ALTKEEPER_SOURCES_ALLOW_PRIVATE=1`.
+- Downloads obey the same size limit as uploads (`ALTKEEPER_MAX_IPA_SIZE_MB`) and fail if no data
+  arrives for 60 seconds.
 - Add only sources you trust: the IPA is signed with your Apple ID.
 
 ## JIT requirements and status
