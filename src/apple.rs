@@ -1050,6 +1050,15 @@ fn is_max_certs_error(detail: &str) -> bool {
     detail.contains("7460") || detail.contains("Maximum number of certificates")
 }
 
+/// Opzioni di firma scelte per una nuova installazione.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SignOptions {
+    pub revoke_existing_certificates: bool,
+    /// Aggiunge la capability INCREASED_MEMORY_LIMIT agli App ID dell'app
+    /// (`com.apple.developer.kernel.increased-memory-limit`).
+    pub increased_memory_limit: bool,
+}
+
 /// Firma un IPA per il team configurato, registrando l'iPhone se necessario.
 pub async fn sign_ipa(
     mut sess: DeveloperSession,
@@ -1061,7 +1070,7 @@ pub async fn sign_ipa(
     selected_extensions: Option<&[String]>,
     display_name: Option<&str>,
     custom_bundle_id: Option<&str>,
-    revoke_existing_certificates: bool,
+    options: SignOptions,
 ) -> Result<SignedApp, String> {
     let filename = ipa
         .file_name()
@@ -1084,7 +1093,7 @@ pub async fn sign_ipa(
             )
         })?;
 
-    let revoke_cert_setting = if revoke_existing_certificates {
+    let revoke_cert_setting = if options.revoke_existing_certificates {
         Some("1".to_string())
     } else {
         crate::env::var("REVOKE_CERTS")
@@ -1098,7 +1107,7 @@ pub async fn sign_ipa(
         .sign_app::<_, std::future::Ready<()>>(
             ipa.to_path_buf(),
             Some(team),
-            false,
+            options.increased_memory_limit,
             None::<fn(f32) -> std::future::Ready<()>>,
             None,
             // AltStore reads its own device ID from Info.plist when it refreshes itself.

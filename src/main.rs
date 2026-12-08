@@ -39,6 +39,7 @@ mod phone;
 mod profile;
 mod process;
 mod renewal_wait;
+mod sources;
 mod terminal;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray;
