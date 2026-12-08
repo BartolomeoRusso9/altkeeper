@@ -23,11 +23,32 @@ profili. Per password e pianificazione, vedi [Account e rinnovi](accounts-and-re
 
 Il caricamento IPA dalla pagina web firma e installa il file selezionato usando l'Apple ID del
 profilo dispositivo attivo. L'operazione può registrare l'iPhone e creare App ID e certificati di
-sviluppo nel team Apple. Il limite di caricamento è 1 GiB. Mantieni privata la pagina e controlla
-il log dell'operazione.
+sviluppo nel team Apple. Il limite di caricamento predefinito è 4 GiB; si cambia con
+`ALTKEEPER_MAX_IPA_SIZE_MB` (MiB interi, fino a 65536). L'IPA viene scritto su disco man mano, non
+tenuto in memoria. Un reverse proxy davanti alla pagina può avere un suo limite da alzare. Mantieni
+privata la pagina e controlla il log dell'operazione.
+
+**Enable Increased Memory Limit** aggiunge l'entitlement
+`com.apple.developer.kernel.increased-memory-limit` (utile per emulatori e app che usano molta
+memoria). La capability viene attivata sugli App ID dell'app presso Apple, quindi i profili scaricati
+dai rinnovi successivi la mantengono. Con `ALTKEEPER_INCREASED_MEMORY_LIMIT=1` l'opzione è
+selezionata di default (e applicata anche al vecchio endpoint `/api/install`).
 
 L'opzione JIT facoltativa prova ad avviare l'app installata e ad abilitare il JIT. Se l'attivazione
 fallisce, l'app resta installata e il log segnala l'errore.
+
+## Sources
+
+Come AltStore, la pagina può aggiungere delle sources: un URL `https://` a un JSON nel formato delle
+sources di AltStore. AltKeeper elenca le app di ogni source aggiunta (l'ultima versione di ciascuna) e
+**Install** scarica l'IPA sul server, lo firma con l'Apple ID attivo e lo installa con tutte le sue
+estensioni. JIT e Increased Memory Limit facoltativi funzionano come per un IPA caricato.
+
+- Le sources sono salvate per profilo dispositivo in `state/sources.json`.
+- Sono accettate solo sources e download `https://` (anche dopo i redirect); l'URL dell'IPA viene
+  sempre letto dalla source dal server, mai inviato dal browser.
+- I download rispettano lo stesso limite di dimensione dei caricamenti (`ALTKEEPER_MAX_IPA_SIZE_MB`).
+- Aggiungi solo sources di cui ti fidi: l'IPA viene firmato con il tuo Apple ID.
 
 ## Requisiti e stato del JIT
 

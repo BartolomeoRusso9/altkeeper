@@ -24,10 +24,32 @@ scheduling behavior.
 
 The dashboard's IPA upload signs and installs the selected IPA using the Apple ID for the active
 device profile. This may register the iPhone and create development App IDs and certificates on
-the Apple team. Uploads are limited to 1 GiB. Keep the dashboard private and review its job log.
+the Apple team. Uploads are limited to 4 GiB by default; set `ALTKEEPER_MAX_IPA_SIZE_MB` (whole
+MiB, up to 65536) to change it. The IPA is streamed to disk, not held in memory. A reverse proxy in
+front of the dashboard may need its own body limit raised too. Keep the dashboard private and
+review its job log.
+
+**Enable Increased Memory Limit** adds the `com.apple.developer.kernel.increased-memory-limit`
+entitlement (useful for emulators and other memory-heavy apps). The capability is enabled on the
+app's App IDs at Apple, so profiles downloaded by later renewals keep it. Set
+`ALTKEEPER_INCREASED_MEMORY_LIMIT=1` to have the option checked by default (and applied to the
+legacy `/api/install` endpoint).
 
 The optional JIT setting attempts to launch the installed app and enable JIT. If JIT activation
 fails, the app remains installed and the job log reports the failure.
+
+## Sources
+
+Like AltStore, the dashboard can add app sources: an `https://` URL to a JSON document in the
+AltStore source format. AltKeeper lists the apps of every added source (latest version of each) and
+**Install** downloads the IPA on the server, signs it with the active Apple ID and installs it with
+all its extensions. Optional JIT and Increased Memory Limit apply as for an uploaded IPA.
+
+- Sources are saved per device profile in `state/sources.json`.
+- Only `https://` sources and downloads are accepted (also after redirects); the IPA URL is always
+  read from the source by the server, never sent by the browser.
+- Downloads obey the same size limit as uploads (`ALTKEEPER_MAX_IPA_SIZE_MB`).
+- Add only sources you trust: the IPA is signed with your Apple ID.
 
 ## JIT requirements and status
 

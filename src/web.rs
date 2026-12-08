@@ -44,9 +44,63 @@ const MAX_RETRIES: u8 = 2;
 const DAY_SECS: u64 = 24 * 60 * 60;
 const MAX_JOB_LINES: usize = 300;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(45 + 12 * phone::MAX_SAVED_ADDRESSES as u64);
-const MAX_IPA_BYTES: usize = 1024 * 1024 * 1024;
+/// Default upload limit for an IPA: 4 GiB, enough for large apps such as emulators.
+const DEFAULT_MAX_IPA_MB: usize = 4 * 1024;
+/// Hard ceiling for `ALTKEEPER_MAX_IPA_SIZE_MB` (64 GiB): the IPA is streamed to disk,
+/// but a typo should not make the server accept an unbounded body.
+const MAX_IPA_MB_CEILING: usize = 64 * 1024;
 const PENDING_IPA_TTL: u64 = 15 * 60;
 static ANY_PROFILE_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Parses `ALTKEEPER_MAX_IPA_SIZE_MB` (whole MiB). Missing, invalid, zero or absurd
+/// values fall back to the default instead of blocking every upload.
+fn parse_max_ipa_mb(value: Option<&str>) -> usize {
+    value
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&mb| mb > 0 && mb <= MAX_IPA_MB_CEILING)
+        .unwrap_or(DEFAULT_MAX_IPA_MB)
+}
+
+/// Largest IPA the dashboard accepts, in bytes.
+fn max_ipa_bytes() -> usize {
+    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let raw = crate::env::var("MAX_IPA_SIZE_MB");
+        let mb = parse_max_ipa_mb(raw.as_deref());
+        if raw.is_some() && raw.as_deref().map(str::trim) != Some(mb.to_string().as_str()) {
+            eprintln!(
+                "ALTKEEPER_MAX_IPA_SIZE_MB must be a whole number of MiB between 1 and {MAX_IPA_MB_CEILING}; using {mb}."
+            );
+        }
+        mb.saturating_mul(1024 * 1024)
+    })
+}
+
+/// "1.5 GiB" / "800 MiB", for error messages.
+fn human_size(bytes: usize) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GIB {
+        let gib = b / GIB;
+        if gib.fract() == 0.0 {
+            format!("{gib:.0} GiB")
+        } else {
+            format!("{gib:.1} GiB")
+        }
+    } else {
+        format!("{:.0} MiB", b / (1024.0 * 1024.0))
+    }
+}
+
+/// Is the optional `ALTKEEPER_INCREASED_MEMORY_LIMIT` default on?
+fn increased_memory_limit_default() -> bool {
+    crate::env::var("INCREASED_MEMORY_LIMIT").is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on" | "si" | "sì"
+        )
+    })
+}
 
 // ---------------------------------------------------------------------------------------------
 // Stato condiviso
@@ -741,13 +795,21 @@ fn profile_router(app: Arc<App>) -> Router {
         .route("/api/profile/backup/remove", post(remove_backup))
         .route(
             "/api/install",
-            post(install).layer(DefaultBodyLimit::max(MAX_IPA_BYTES + 1024 * 1024)),
+            post(install).layer(DefaultBodyLimit::max(
+                max_ipa_bytes().saturating_add(1024 * 1024),
+            )),
         )
         .route(
             "/api/install/inspect",
-            post(inspect_install).layer(DefaultBodyLimit::max(MAX_IPA_BYTES + 1024 * 1024)),
+            post(inspect_install).layer(DefaultBodyLimit::max(
+                max_ipa_bytes().saturating_add(1024 * 1024),
+            )),
         )
         .route("/api/install/confirm", post(confirm_install))
+        .route("/api/sources", get(list_sources))
+        .route("/api/sources/add", post(add_source))
+        .route("/api/sources/remove", post(remove_source))
+        .route("/api/sources/install", post(install_from_source))
         .route("/api/login", post(login))
         .route("/api/login/code", post(login_code))
         .route("/api/login/resend", post(login_resend))
@@ -1119,6 +1181,10 @@ async fn state(State(app): State<Arc<App>>) -> Json<Value> {
 
     Json(json!({
         "now": now(),
+        "install_limits": {
+            "max_ipa_bytes": max_ipa_bytes(),
+            "increased_memory_limit_default": increased_memory_limit_default(),
+        },
         "busy": app.busy.load(Ordering::SeqCst) || ANY_PROFILE_BUSY.load(Ordering::SeqCst),
         "pairing": pairing,
         "device": { "id": app.device_id, "name": app.device_name },
@@ -2056,6 +2122,7 @@ struct PendingIpa {
     token: String,
     created_at: u64,
     revoke_existing_certificates: bool,
+    increased_memory_limit: bool,
 }
 
 impl Drop for UploadedIpa {
@@ -2163,10 +2230,13 @@ async fn receive_ipa(
                 ));
             };
             let next_size = upload.size.saturating_add(chunk.len());
-            if next_size > MAX_IPA_BYTES {
+            if next_size > max_ipa_bytes() {
                 return Err((
                     StatusCode::PAYLOAD_TOO_LARGE,
-                    "IPA exceeds the 1 GiB limit.".into(),
+                    format!(
+                        "IPA exceeds the {} limit. Raise it with ALTKEEPER_MAX_IPA_SIZE_MB.",
+                        human_size(max_ipa_bytes())
+                    ),
                 ));
             }
             upload
@@ -2231,7 +2301,16 @@ async fn install(
         };
     }
     spawn_job(guard, move |app| {
-        run_install(app, uploaded, None, None, false, false)
+        run_install(
+            app,
+            uploaded,
+            None,
+            None,
+            InstallOptions {
+                increased_memory_limit: increased_memory_limit_default(),
+                ..InstallOptions::default()
+            },
+        )
     });
     json_ok()
 }
@@ -2280,6 +2359,10 @@ async fn inspect_install(
         q.split('&')
             .any(|part| part == "revoke_existing_certificates=true")
     });
+    let increased_memory_limit = uri.query().is_some_and(|q| {
+        q.split('&')
+            .any(|part| part == "increased_memory_limit=true")
+    });
     if manifest.extensions.is_empty() && !customize {
         app.lock().job = JobView {
             kind: "install".into(),
@@ -2293,8 +2376,11 @@ async fn inspect_install(
                 uploaded,
                 None,
                 None,
-                enable_jit,
-                revoke_existing_certificates,
+                InstallOptions {
+                    enable_jit,
+                    revoke_existing_certificates,
+                    increased_memory_limit,
+                },
             )
         });
         return (StatusCode::OK, Json(json!({ "installing": true })));
@@ -2329,6 +2415,7 @@ async fn inspect_install(
         token: token.clone(),
         created_at: now(),
         revoke_existing_certificates,
+        increased_memory_limit,
     });
     (
         StatusCode::OK,
@@ -2455,8 +2542,11 @@ async fn confirm_install(
             prepared.upload,
             Some(req.keep_extensions),
             identity,
-            req.enable_jit,
-            prepared.revoke_existing_certificates,
+            InstallOptions {
+                enable_jit: req.enable_jit,
+                revoke_existing_certificates: prepared.revoke_existing_certificates,
+                increased_memory_limit: prepared.increased_memory_limit,
+            },
         )
     });
     json_ok()
@@ -2801,21 +2891,29 @@ async fn run_remove_profiles(app: Arc<App>, uuids: Vec<String>) {
     run_check(app).await;
 }
 
+/// Per-install switches chosen in the Sideload form.
+#[derive(Clone, Copy, Default)]
+struct InstallOptions {
+    enable_jit: bool,
+    revoke_existing_certificates: bool,
+    /// Adds the Increased Memory Limit capability to the app's App IDs. It stays on the App ID
+    /// at Apple, so the profiles fetched by later renewals keep the entitlement.
+    increased_memory_limit: bool,
+}
+
 async fn run_install(
     app: Arc<App>,
     upload: UploadedIpa,
     selected_extensions: Option<Vec<String>>,
     identity: Option<NewInstallIdentity>,
-    enable_jit: bool,
-    revoke_existing_certificates: bool,
+    options: InstallOptions,
 ) {
     let result = install_ipa(
         &app,
         &upload,
         selected_extensions.as_deref(),
         identity.as_ref(),
-        enable_jit,
-        revoke_existing_certificates,
+        options,
     )
     .await;
     let ok = match result {
@@ -2841,6 +2939,227 @@ async fn run_install(
     run_check(app).await;
 }
 
+// ---------------------------------------------------------------------------------------------
+// App sources (AltStore format)
+// ---------------------------------------------------------------------------------------------
+
+fn source_json(
+    url: &str,
+    saved_name: &str,
+    info: Result<crate::sources::SourceInfo, String>,
+) -> Value {
+    match info {
+        Ok(info) => json!({
+            "url": url,
+            "name": if info.name.is_empty() { saved_name.to_string() } else { info.name.clone() },
+            "identifier": info.identifier,
+            "icon_url": info.icon_url,
+            "apps": info.apps,
+            "error": null,
+        }),
+        Err(error) => json!({
+            "url": url, "name": saved_name, "apps": [], "error": error,
+        }),
+    }
+}
+
+async fn list_sources(State(app): State<Arc<App>>, uri: axum::http::Uri) -> Json<Value> {
+    let force = uri
+        .query()
+        .is_some_and(|q| q.split('&').any(|part| part == "refresh=true"));
+    let saved = crate::sources::load(&app.dir);
+    let fetched = tokio::task::spawn_blocking(move || {
+        saved
+            .into_iter()
+            .map(|s| {
+                let info = crate::sources::fetch_cached(&s.url, force);
+                source_json(&s.url, &s.name, info)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    Json(json!({ "sources": fetched }))
+}
+
+#[derive(Deserialize)]
+struct SourceUrlReq {
+    url: String,
+}
+
+async fn add_source(
+    State(app): State<Arc<App>>,
+    Json(req): Json<SourceUrlReq>,
+) -> (StatusCode, Json<Value>) {
+    let url = match crate::sources::validate_url(&req.url) {
+        Ok(u) => u.to_string(),
+        Err(e) => return json_err(StatusCode::BAD_REQUEST, &e),
+    };
+    let fetch_url = url.clone();
+    let info =
+        match tokio::task::spawn_blocking(move || crate::sources::fetch_cached(&fetch_url, true))
+            .await
+        {
+            Ok(Ok(info)) => info,
+            Ok(Err(e)) => return json_err(StatusCode::UNPROCESSABLE_ENTITY, &e),
+            Err(_) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, "Source check failed."),
+        };
+    if let Err(e) = crate::sources::add(&app.dir, &url, &info.name, now()) {
+        return json_err(StatusCode::CONFLICT, &e);
+    }
+    crate::log::line(&format!(
+        "[web] Source added: {url} ({} apps)",
+        info.apps.len()
+    ));
+    let name = info.name.clone();
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "source": source_json(&url, &name, Ok(info)) })),
+    )
+}
+
+async fn remove_source(
+    State(app): State<Arc<App>>,
+    Json(req): Json<SourceUrlReq>,
+) -> (StatusCode, Json<Value>) {
+    match crate::sources::remove(&app.dir, &req.url) {
+        Ok(true) => json_ok(),
+        Ok(false) => json_err(StatusCode::NOT_FOUND, "This source is not in the list."),
+        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+#[derive(Deserialize)]
+struct SourceInstallReq {
+    url: String,
+    bundle_id: String,
+    #[serde(default)]
+    enable_jit: bool,
+    #[serde(default)]
+    increased_memory_limit: bool,
+    #[serde(default)]
+    revoke_existing_certificates: bool,
+}
+
+/// Downloads an app listed by an added source and installs it like an uploaded IPA,
+/// keeping all its extensions (as AltStore does).
+async fn install_from_source(
+    State(app): State<Arc<App>>,
+    Json(req): Json<SourceInstallReq>,
+) -> (StatusCode, Json<Value>) {
+    match apple::read_account(&app.dir) {
+        Some(a) if !a.password.is_empty() && a.team_id.is_some() => {}
+        _ => {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "Sign in and save the Apple ID password before installing.",
+            );
+        }
+    }
+    // Only sources the user added: the server never fetches an arbitrary URL here.
+    if !crate::sources::load(&app.dir)
+        .iter()
+        .any(|s| s.url == req.url)
+    {
+        return json_err(StatusCode::NOT_FOUND, "This source is not in the list.");
+    }
+    let fetch_url = req.url.clone();
+    let info =
+        match tokio::task::spawn_blocking(move || crate::sources::fetch_cached(&fetch_url, false))
+            .await
+        {
+            Ok(Ok(info)) => info,
+            Ok(Err(e)) => return json_err(StatusCode::BAD_GATEWAY, &e),
+            Err(_) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, "Source check failed."),
+        };
+    let Some(entry) = info.apps.into_iter().find(|a| a.bundle_id == req.bundle_id) else {
+        return json_err(
+            StatusCode::NOT_FOUND,
+            "This app is no longer in the source.",
+        );
+    };
+    if entry.size.is_some_and(|size| size > max_ipa_bytes() as u64) {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &format!(
+                "This app is larger than the {} limit. Raise it with ALTKEEPER_MAX_IPA_SIZE_MB.",
+                human_size(max_ipa_bytes())
+            ),
+        );
+    }
+    let Some(guard) = try_busy(&app) else {
+        return json_err(StatusCode::CONFLICT, BUSY_MSG);
+    };
+    let label = if entry.version.is_empty() {
+        entry.name.clone()
+    } else {
+        format!("{} {}", entry.name, entry.version)
+    };
+    app.lock().job = JobView {
+        kind: "source_install".into(),
+        running: true,
+        lines: vec![format!("Downloading {label} from {}…", info.name)],
+        ok: None,
+    };
+    let options = InstallOptions {
+        enable_jit: req.enable_jit,
+        revoke_existing_certificates: req.revoke_existing_certificates,
+        increased_memory_limit: req.increased_memory_limit,
+    };
+    spawn_job(guard, move |app| {
+        run_source_install(app, entry.download_url, label, options)
+    });
+    json_job_accepted("source_install")
+}
+
+async fn run_source_install(app: Arc<App>, url: String, label: String, options: InstallOptions) {
+    let dir = app.dir.clone();
+    let progress_app = app.clone();
+    let downloaded = tokio::task::spawn_blocking(move || -> Result<UploadedIpa, String> {
+        let (path, mut file) = new_upload_file(&dir)?;
+        // Removed on drop if anything below fails.
+        let upload = UploadedIpa(path);
+        let mut last_step: i64 = -1;
+        let size = crate::sources::download_ipa(
+            &url,
+            &mut file,
+            max_ipa_bytes() as u64,
+            |done, total| {
+                let step = match total {
+                    Some(t) if t > 0 => (done.saturating_mul(10) / t) as i64 * 10,
+                    // Unknown size: a line every 100 MiB.
+                    _ => (done / (100 * 1024 * 1024)) as i64,
+                };
+                if step > last_step {
+                    last_step = step;
+                    progress_app.push_line(&match total {
+                        Some(_) => format!("Download progress: {step}%"),
+                        None => format!("Downloaded {}", human_size(done as usize)),
+                    });
+                }
+            },
+        )?;
+        drop(file);
+        progress_app.push_line(&format!(
+            "Downloaded {} ({}).",
+            label,
+            human_size(size as usize)
+        ));
+        Ok(upload)
+    })
+    .await
+    .unwrap_or_else(|_| Err("The download stopped unexpectedly.".into()));
+    match downloaded {
+        Ok(upload) => run_install(app, upload, None, None, options).await,
+        Err(error) => {
+            app.push_line(&format!("Error: {}", short_error(&error)));
+            let mut g = app.lock();
+            g.job.running = false;
+            g.job.ok = Some(false);
+        }
+    }
+}
+
 /// Fail closed when a customized install could overwrite an existing app:
 /// iPhones can report either the original ID or the Apple-team-suffixed ID.
 fn install_identity_taken(
@@ -2856,9 +3175,13 @@ async fn install_ipa(
     upload: &UploadedIpa,
     selected_extensions: Option<&[String]>,
     identity: Option<&NewInstallIdentity>,
-    enable_jit: bool,
-    revoke_existing_certificates: bool,
+    options: InstallOptions,
 ) -> Result<Option<String>, String> {
+    let InstallOptions {
+        enable_jit,
+        revoke_existing_certificates,
+        increased_memory_limit,
+    } = options;
     let account = apple::load_account(&app.dir)?;
     let mut session = apple::open_session_web(
         &app.dir,
@@ -2902,6 +3225,9 @@ async fn install_ipa(
     };
 
     app.push_line("Signing the IPA with the configured Apple ID…");
+    if increased_memory_limit {
+        app.push_line("Requesting the Increased Memory Limit capability for this app…");
+    }
     let signed_app = apple::sign_ipa(
         session,
         &account,
@@ -2912,7 +3238,10 @@ async fn install_ipa(
         selected_extensions,
         identity.and_then(|i| i.display_name.as_deref()),
         identity.and_then(|i| i.bundle_id.as_deref()),
-        revoke_existing_certificates,
+        apple::SignOptions {
+            revoke_existing_certificates,
+            increased_memory_limit,
+        },
     )
     .await?;
 
@@ -3419,6 +3748,29 @@ fn append_log(dir: &Path, lines: &[String], ok: bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn max_ipa_size_from_env() {
+        use super::{parse_max_ipa_mb, DEFAULT_MAX_IPA_MB, MAX_IPA_MB_CEILING};
+        assert_eq!(parse_max_ipa_mb(None), DEFAULT_MAX_IPA_MB);
+        assert_eq!(parse_max_ipa_mb(Some("2048")), 2048);
+        assert_eq!(parse_max_ipa_mb(Some(" 3000 ")), 3000);
+        assert_eq!(parse_max_ipa_mb(Some("0")), DEFAULT_MAX_IPA_MB);
+        assert_eq!(parse_max_ipa_mb(Some("-5")), DEFAULT_MAX_IPA_MB);
+        assert_eq!(parse_max_ipa_mb(Some("2GB")), DEFAULT_MAX_IPA_MB);
+        assert_eq!(
+            parse_max_ipa_mb(Some(&(MAX_IPA_MB_CEILING + 1).to_string())),
+            DEFAULT_MAX_IPA_MB
+        );
+    }
+
+    #[test]
+    fn human_readable_ipa_limit() {
+        use super::human_size;
+        assert_eq!(human_size(4 * 1024 * 1024 * 1024), "4 GiB");
+        assert_eq!(human_size(1536 * 1024 * 1024), "1.5 GiB");
+        assert_eq!(human_size(800 * 1024 * 1024), "800 MiB");
+    }
+
     #[tokio::test]
     async fn api_routes_each_device_to_its_own_account_and_state() {
         let root = tempfile::tempdir().unwrap();

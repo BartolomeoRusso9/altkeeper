@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 ### Fixed
+- **IPA files larger than 1 GiB** (#42). The upload limit is now 4 GiB by default and configurable
+  with `ALTKEEPER_MAX_IPA_SIZE_MB`. The dashboard checks the size before uploading and explains the
+  limit instead of failing with a bare "NetworkError".
+- Dependency update: `cookie` 0.18.3 (RUSTSEC private-cookie nonce reuse after fork).
 - **Local Anisette server on Linux / Docker.** It never started there: the native libraries were
   downloaded automatically only on Windows and macOS, and when they were missing the server gave up
   without a word, so "AltKeeper local server" failed with "error sending request". The libraries
@@ -16,6 +20,12 @@
   still look for the legacy names cannot self-update to this release and need a manual download.
 
 ### Added
+- **Sources** (AltStore format): add a source URL in the dashboard, browse its apps and install them
+  with one click. The server downloads the IPA (https only, same size limit as uploads), signs and
+  installs it. Sources are saved per device profile in `state/sources.json`.
+- **Increased Memory Limit** option when sideloading an IPA (#43): adds the
+  `com.apple.developer.kernel.increased-memory-limit` entitlement; renewals keep it.
+  `ALTKEEPER_INCREASED_MEMORY_LIMIT=1` makes it the default.
 - Automatic renewal can optionally register missing App IDs before downloading their profiles.
   The setting is off by default and the dashboard warns that registrations use the free Apple ID's
   10-per-7-days App ID quota.

@@ -268,6 +268,13 @@
   #code-form .row > button { flex: 1 1 0; width: auto; min-width: 0; max-width: 184px; }
 
   .item-head button { width: 102px; flex: 0 0 102px; white-space: nowrap; }
+  .source-block { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+  .source-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .source-head small { display: block; color: var(--muted); font-size: .76rem; overflow-wrap: anywhere; }
+  .source-app { display: flex; align-items: center; gap: 10px; padding: 8px 3px; border-bottom: 1px solid var(--line); }
+  .source-app .badge-letter { flex: 0 0 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--line); font-weight: 700; }
+  .source-app .info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .source-app small { display: block; color: var(--muted); font-size: .76rem; }
   .ext-option { display: flex; align-items: center; gap: 10px; padding: 10px 3px; border-bottom: 1px solid var(--line); font-weight: 400; }
   .ext-option input { width: 18px; height: 18px; accent-color: var(--accent); }
   .ext-option span { min-width: 0; overflow-wrap: anywhere; }
@@ -1316,6 +1323,11 @@
               <input id="install-enable-jit" type="checkbox">
               <span data-i18n="Enable JIT after installation (requires a mounted Developer Disk Image)">Enable JIT after installation (requires a mounted Developer Disk Image)</span>
             </label>
+            <label class="check" for="install-memory-limit">
+              <input id="install-memory-limit" type="checkbox">
+              <span data-i18n="Enable Increased Memory Limit">Enable Increased Memory Limit</span>
+            </label>
+            <p class="muted" data-i18n="Adds the com.apple.developer.kernel.increased-memory-limit entitlement, useful for emulators and other memory-heavy apps. It stays on the app's App ID, so renewals keep it.">Adds the com.apple.developer.kernel.increased-memory-limit entitlement, useful for emulators and other memory-heavy apps. It stays on the app's App ID, so renewals keep it.</p>
             <label class="check" for="install-revoke-certs">
               <input id="install-revoke-certs" type="checkbox">
               <span data-i18n="Replace an existing Apple development certificate if needed">Replace an existing Apple development certificate if needed</span>
@@ -1344,6 +1356,33 @@
           </div>
           <div class="banner bad" id="install-error" hidden></div>
           <div id="install-job-slot"></div>
+        </section>
+
+        <section class="card">
+          <h2 data-i18n="Sources">Sources</h2>
+          <p class="muted" data-i18n="Add an AltStore source (a https:// JSON URL) to browse its apps and install them with one click. The server downloads the IPA, signs it with the configured Apple ID and installs it with all its extensions.">Add an AltStore source (a https:// JSON URL) to browse its apps and install them with one click. The server downloads the IPA, signs it with the configured Apple ID and installs it with all its extensions.</p>
+          <form id="source-add-form">
+            <label for="source-url" data-i18n="Source URL">Source URL</label>
+            <input id="source-url" type="url" inputmode="url" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="https://example.com/apps.json">
+            <div class="row" style="margin-top:10px">
+              <button class="primary" id="source-add" type="submit" data-i18n="Add source">Add source</button>
+              <button type="button" id="source-refresh" data-i18n="Refresh sources">Refresh sources</button>
+            </div>
+          </form>
+          <label for="source-filter" data-i18n="Search apps">Search apps</label>
+          <input id="source-filter" type="search" autocomplete="off" placeholder="Name or bundle ID">
+          <label class="check" for="source-enable-jit">
+            <input id="source-enable-jit" type="checkbox">
+            <span data-i18n="Enable JIT after installation (requires a mounted Developer Disk Image)">Enable JIT after installation (requires a mounted Developer Disk Image)</span>
+          </label>
+          <label class="check" for="source-memory-limit">
+            <input id="source-memory-limit" type="checkbox">
+            <span data-i18n="Enable Increased Memory Limit">Enable Increased Memory Limit</span>
+          </label>
+          <div class="banner bad" id="source-error" hidden></div>
+          <p class="muted" id="sources-empty" data-i18n="No sources added yet.">No sources added yet.</p>
+          <div id="source-list" aria-live="polite"></div>
+          <div id="sources-job-slot"></div>
         </section>
 
         <section class="card">
@@ -1710,6 +1749,7 @@ function profilesText(n) { return n + " profiles"; }
 function placeJob(job) {
   const panel = $("job");
   const slot = $(job.kind === "install" ? "install-job-slot"
+    : job.kind === "source_install" ? "sources-job-slot"
     : job.kind.startsWith("jit_") ? "jit-job-slot" : "app-job-slot");
   if (panel.parentElement !== slot) slot.append(panel);
 }
@@ -1775,6 +1815,16 @@ function banner(id, text, cls) {
 
 function render(s) {
   state = s;
+  if (s.device && s.device.id !== sourcesDevice) {
+    sourcesDevice = s.device.id;
+    sourcesData = [];
+    sourcesLoaded = false;
+    loadSources(false);
+  }
+  if (!memoryLimitDefaultApplied && s.install_limits) {
+    memoryLimitDefaultApplied = true;
+    resetMemoryLimit();
+  }
   show("no-pairing", !s.pairing);
   $("btn-pair-usb").disabled = !!s.busy;
   $("btn-pair-usb-banner").disabled = !!s.busy;
@@ -2112,8 +2162,12 @@ function render(s) {
   const canInstall = s.account.present && s.account.password_saved && s.account.team &&
                      p.reachable === true && !s.busy;
   $("btn-install").disabled = !canInstall || uploading || !!pendingInstall;
+  sourcesCanInstall = !!canInstall;
+  $("source-list").querySelectorAll("button[data-install]")
+    .forEach(b => { b.disabled = !sourcesCanInstall || sourceSending; });
   $("btn-install").textContent = uploading ? t("Analyzing IPA…") : t("Sign and install");
   $("install-revoke-certs").disabled = uploading || !!pendingInstall;
+  $("install-memory-limit").disabled = uploading || !!pendingInstall;
   show("extension-choice", !!pendingInstall);
   $("ext-confirm").disabled = !canInstall || uploading;
   $("install-hint").textContent = installHint(s);
@@ -2129,7 +2183,7 @@ function render(s) {
       st.textContent = job.waiting_for_phone
         ? job.cancel_requested ? t("Stopping the wait…") : t("Waiting for iPhone response. Unlock it and keep it awake; you can cancel this wait.")
         : job.kind === "pair_usb" ? t("Pairing iPhone over USB…")
-        : job.kind === "install"
+        : job.kind === "install" || job.kind === "source_install"
         ? t("Signing and installing the app. Keep this page open until it finishes…")
         : job.kind === "jit_apps" ? t("Reading apps currently running on the iPhone…")
         : job.kind === "jit_enable" ? t("Enabling JIT for the selected app…")
@@ -2458,6 +2512,7 @@ $("ext-confirm").onclick = async () => {
     $("install-bundle-id").value = "";
     $("install-enable-jit").checked = false;
     $("install-revoke-certs").checked = false;
+    resetMemoryLimit();
     banner("install-error", "");
   } catch(e) {
     banner("install-error", e.message, "bad");
@@ -2465,16 +2520,164 @@ $("ext-confirm").onclick = async () => {
     refresh();
   }
 };
+function formatBytes(bytes) {
+  const gib = bytes / (1024 * 1024 * 1024);
+  if (gib >= 1) return (Number.isInteger(gib) ? gib : gib.toFixed(1)) + " GiB";
+  return Math.round(bytes / (1024 * 1024)) + " MiB";
+}
+function maxIpaBytes() {
+  return state && state.install_limits ? Number(state.install_limits.max_ipa_bytes) || 0 : 0;
+}
+// Checked by default when the server sets ALTKEEPER_INCREASED_MEMORY_LIMIT=1.
+var memoryLimitDefaultApplied = false;
+function resetMemoryLimit() {
+  const on = !!(state && state.install_limits
+    && state.install_limits.increased_memory_limit_default);
+  $("install-memory-limit").checked = on;
+  $("source-memory-limit").checked = on;
+}
+function ipaTooLarge(file) {
+  const max = maxIpaBytes();
+  if (!file || !max || file.size <= max) return "";
+  return t("This IPA is {size}, above the {max} upload limit. Raise it on the server with ALTKEEPER_MAX_IPA_SIZE_MB.")
+    .replace("{size}", formatBytes(file.size)).replace("{max}", formatBytes(max));
+}
 $("ipa-file").onchange = () => {
   pendingInstall = null;
-  banner("install-error", "");
+  banner("install-error", ipaTooLarge($("ipa-file").files[0]), "bad");
   if (state) render(state);
 };
+
+// ---- AltStore sources ----
+var sourcesCanInstall = false, sourceSending = false, sourcesData = [], sourcesLoaded = false;
+// Sources belong to the device profile: reload them when the selected device changes.
+var sourcesDevice = null;
+function renderSources() {
+  const list = $("source-list");
+  const filter = $("source-filter").value.trim().toLowerCase();
+  list.replaceChildren();
+  $("sources-empty").hidden = sourcesData.length > 0 || !sourcesLoaded;
+  sourcesData.forEach(src => {
+    const block = document.createElement("div");
+    block.className = "source-block";
+    const head = document.createElement("div");
+    head.className = "source-head";
+    const title = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = src.name || src.url;
+    const small = document.createElement("small");
+    small.textContent = src.url + " · " + (src.apps || []).length + " apps";
+    title.append(strong, small);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = t("Remove");
+    remove.onclick = async () => {
+      if (!confirm(t("Remove this source?"))) return;
+      try { await api("/api/sources/remove", { url: src.url }); await loadSources(false); }
+      catch (e) { banner("source-error", e.message, "bad"); }
+    };
+    head.append(title, remove);
+    block.append(head);
+    if (src.error) {
+      const err = document.createElement("p");
+      err.className = "muted";
+      err.textContent = t("Cannot load this source: ") + src.error;
+      block.append(err);
+    }
+    (src.apps || []).filter(app => !filter
+        || (app.name || "").toLowerCase().includes(filter)
+        || (app.bundle_id || "").toLowerCase().includes(filter))
+      .forEach(app => {
+        const row = document.createElement("div");
+        row.className = "source-app";
+        const letter = document.createElement("span");
+        letter.className = "badge-letter";
+        letter.textContent = (app.name || "?").trim().charAt(0).toUpperCase() || "?";
+        const info = document.createElement("div");
+        info.className = "info";
+        const name = document.createElement("strong");
+        name.textContent = app.name + (app.version ? " " + app.version : "");
+        const meta = document.createElement("small");
+        meta.textContent = [app.developer, app.bundle_id, app.size ? formatBytes(app.size) : ""]
+          .filter(Boolean).join(" · ");
+        info.append(name, meta);
+        if (app.subtitle || app.description) {
+          const desc = document.createElement("small");
+          desc.textContent = app.subtitle || app.description.split("\n")[0];
+          info.append(desc);
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "primary";
+        btn.dataset.install = "1";
+        btn.textContent = t("Install");
+        btn.disabled = !sourcesCanInstall || sourceSending;
+        btn.onclick = () => installFromSource(src, app);
+        row.append(letter, info, btn);
+        block.append(row);
+      });
+    list.append(block);
+  });
+}
+async function loadSources(force) {
+  try {
+    const r = await api("/api/sources" + (force ? "?refresh=true" : ""));
+    sourcesData = r.sources || [];
+    sourcesLoaded = true;
+    renderSources();
+  } catch (e) {
+    banner("source-error", e.message, "bad");
+  }
+}
+async function installFromSource(src, app) {
+  const max = maxIpaBytes();
+  if (max && app.size && app.size > max) {
+    banner("source-error", t("This IPA is {size}, above the {max} upload limit. Raise it on the server with ALTKEEPER_MAX_IPA_SIZE_MB.")
+      .replace("{size}", formatBytes(app.size)).replace("{max}", formatBytes(max)), "bad");
+    return;
+  }
+  if (!confirm(t("Install {app} from {source}?").replace("{app}", app.name).replace("{source}", src.name || src.url))) return;
+  sourceSending = true;
+  renderSources();
+  banner("source-error", "");
+  try {
+    await api("/api/sources/install", {
+      url: src.url, bundle_id: app.bundle_id,
+      enable_jit: $("source-enable-jit").checked,
+      increased_memory_limit: $("source-memory-limit").checked,
+    });
+  } catch (e) {
+    banner("source-error", e.message, "bad");
+  } finally {
+    sourceSending = false;
+    refresh();
+  }
+}
+$("source-add-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const url = $("source-url").value.trim();
+  if (!url) return;
+  $("source-add").disabled = true;
+  banner("source-error", "");
+  try {
+    await api("/api/sources/add", { url });
+    $("source-url").value = "";
+    await loadSources(false);
+  } catch (e) {
+    banner("source-error", e.message, "bad");
+  } finally {
+    $("source-add").disabled = false;
+  }
+};
+$("source-refresh").onclick = () => { banner("source-error", ""); loadSources(true); };
+$("source-filter").oninput = renderSources;
 
 $("install-form").onsubmit = async (ev) => {
   ev.preventDefault();
   const file = $("ipa-file").files[0];
   if (!file) { banner("install-error", t("Choose an IPA file first."), "bad"); return; }
+  const tooLarge = ipaTooLarge(file);
+  if (tooLarge) { banner("install-error", tooLarge, "bad"); return; }
   const revokeExistingCertificates = $("install-revoke-certs").checked;
   if (revokeExistingCertificates
       && !confirm(t("Revoking the existing certificate can stop AltStore/SideStore apps from working until you refresh them. Continue?"))) return;
@@ -2487,7 +2690,8 @@ $("install-form").onsubmit = async (ev) => {
     const enableJit = $("install-enable-jit").checked;
     const r = await fetch("/api/install/inspect?customize=" + String(customize)
       + "&enable_jit=" + String(enableJit)
-      + "&revoke_existing_certificates=" + String(revokeExistingCertificates), {
+      + "&revoke_existing_certificates=" + String(revokeExistingCertificates)
+      + "&increased_memory_limit=" + String($("install-memory-limit").checked), {
       method: "POST",
       headers: { "X-Requested-With": "altkeeper", ...deviceHeaders() },
       body: form,
@@ -2502,10 +2706,15 @@ $("install-form").onsubmit = async (ev) => {
       $("install-bundle-id").value = "";
       $("install-enable-jit").checked = false;
       $("install-revoke-certs").checked = false;
+      resetMemoryLimit();
     }
     $("install-error").hidden = true;
   } catch (e) {
-    banner("install-error", e.message, "bad");
+    // A body over the server limit makes the browser drop the connection ("NetworkError").
+    const msg = e instanceof TypeError
+      ? t("The upload was interrupted. If the IPA is very large, check ALTKEEPER_MAX_IPA_SIZE_MB and any reverse proxy body limit.")
+      : e.message;
+    banner("install-error", msg, "bad");
   } finally {
     uploading = false;
     refresh();
