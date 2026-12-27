@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use isideload::{
     anisette::remote_v3::RemoteV3AnisetteProvider,
-    auth::apple_account::{AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse},
+    auth::{
+        apple_account::{AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse},
+        grandslam::{CLIENT_BUNDLE_ID, CLIENT_INFO, CLIENT_SERIAL_NUMBER, CLIENT_USER_AGENT},
+    },
     dev::{
         app_ids::{AppId, AppIdsApi, Profile},
         developer_session::DeveloperSession,
@@ -167,6 +170,7 @@ pub const ISIDELOAD_ANISETTE_URL: &str = "https://ani.jkcoxson.com";
 pub const LOCAL_ANISETTE_URL: &str = "http://127.0.0.1:8788";
 const ANISETTE_URL_FILE: &str = "anisette-url";
 const ANISETTE_EFFECTIVE_URL_FILE: &str = "anisette-effective-url";
+const ANISETTE_CLIENT_FILE: &str = "anisette-client";
 
 #[derive(Clone, Debug)]
 pub struct AnisetteChoice {
@@ -322,11 +326,40 @@ fn anisette_provider(dir: &Path) -> Result<RemoteV3AnisetteProvider, String> {
         }
     }
     crate::fsperm::write_private(&marker, choice.url.as_bytes()).map_err(dbg)?;
+    retire_outdated_client_identity(dir)?;
     let mut provider = RemoteV3AnisetteProvider::default().map_err(|e| e.to_string())?;
     provider = provider.set_url(&choice.url);
     Ok(provider
         .set_storage(Box::new(FsStorage::new(state)))
-        .set_serial_number("2".to_string()))
+        .set_serial_number(CLIENT_SERIAL_NUMBER.to_string()))
+}
+
+/// Apple rifiuta il login (-29004, "environment mismatch") se l'identità anisette è stata
+/// provisionata presentandosi come un client diverso da quello usato ora. Il client dell'ultimo
+/// provisioning resta in `state/anisette-client`: se manca (versioni fino alla 0.6.0) o è
+/// diverso, l'identità salvata va messa da parte.
+fn retire_outdated_client_identity(dir: &Path) -> Result<(), String> {
+    let marker = dir.join(STATE_DIR).join(ANISETTE_CLIENT_FILE);
+    let current = [
+        CLIENT_INFO,
+        CLIENT_USER_AGENT,
+        CLIENT_SERIAL_NUMBER,
+        CLIENT_BUNDLE_ID,
+    ]
+    .join("\n");
+    match std::fs::read_to_string(&marker) {
+        Ok(saved) if saved == current => return Ok(()),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Cannot read anisette client state: {e}")),
+    }
+    if retire_anisette_state(dir)? {
+        crate::log::line(crate::tr!(
+            "[anisette] l'identità salvata era di un client che Apple non accetta più: la metto da parte e ne creo una nuova. Apple può chiedere di nuovo il codice di verifica",
+            "[anisette] the saved identity belongs to a client Apple no longer accepts: moved it aside and provisioning a new one. Apple may ask for a verification code again"
+        ));
+    }
+    crate::fsperm::write_private(&marker, current.as_bytes()).map_err(dbg)
 }
 
 /// Data e ora in UTC come le scrive `NSISO8601DateFormatter` (es. `2026-09-21T19:00:00Z`).
@@ -407,7 +440,7 @@ pub async fn test_anisette_url(
     provider = provider.set_url(&target_url);
     let provider = provider
         .set_storage(Box::new(FsStorage::new(temp_state.clone())))
-        .set_serial_number("2".to_string());
+        .set_serial_number(CLIENT_SERIAL_NUMBER.to_string());
     let mut generator = AnisetteDataGenerator::new(Arc::new(tokio::sync::RwLock::new(provider)));
     let info = generator
         .get_client_info()
@@ -434,7 +467,7 @@ pub async fn test_anisette_url(
         "localUserID": data.local_user_id(),
         "routingInfo": data.routing_info.clone(),
         "deviceUniqueIdentifier": data.device_unique_identifier(),
-        "deviceSerialNumber": "2",
+        "deviceSerialNumber": CLIENT_SERIAL_NUMBER,
         "deviceDescription": info.client_info,
         "date": iso8601_utc(now),
         "locale": "en_US",
@@ -487,7 +520,7 @@ async fn anisette_for_altstore_once(dir: &Path) -> Result<serde_json::Value, Str
         "localUserID": data.local_user_id(),
         "routingInfo": data.routing_info.clone(),
         "deviceUniqueIdentifier": data.device_unique_identifier(),
-        "deviceSerialNumber": "2",
+        "deviceSerialNumber": CLIENT_SERIAL_NUMBER,
         "deviceDescription": info.client_info,
         "date": iso8601_utc(now),
         "locale": "en_US",
@@ -499,7 +532,8 @@ async fn anisette_for_altstore_once(dir: &Path) -> Result<serde_json::Value, Str
 mod tests {
     use super::{
         anisette_choice, anisette_url, app_id_action, ANISETTE_URL_FILE, is_max_certs_error, iso8601_utc,
-        max_certs_behavior, needs_reprovision, parse_2fa_input, save_anisette_choice, AppIdAction,
+        max_certs_behavior, needs_reprovision, parse_2fa_input, retire_outdated_client_identity, save_anisette_choice,
+        AppIdAction, ANISETTE_CLIENT_FILE,
         DEFAULT_ANISETTE_URL, ISIDELOAD_ANISETTE_URL, STATE_DIR,
     };
     use isideload::{
@@ -625,6 +659,30 @@ mod tests {
         ));
         assert!(needs_reprovision("reprovision required"));
         assert!(!needs_reprovision("unknown session (-45025)"));
+    }
+
+    #[test]
+    fn retires_identities_provisioned_by_another_client_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(STATE_DIR);
+        std::fs::create_dir_all(&state).unwrap();
+        let identity = state.join("anisette_state");
+
+        // Upgrade from 0.6.0: an identity but no marker.
+        std::fs::write(&identity, b"old").unwrap();
+        retire_outdated_client_identity(dir.path()).unwrap();
+        assert!(!identity.exists());
+        assert_eq!(std::fs::read(state.join("anisette_state.stale")).unwrap(), b"old");
+
+        // The identity provisioned afterwards is kept.
+        std::fs::write(&identity, b"new").unwrap();
+        retire_outdated_client_identity(dir.path()).unwrap();
+        assert_eq!(std::fs::read(&identity).unwrap(), b"new");
+
+        // A later change of client retires it again.
+        std::fs::write(state.join(ANISETTE_CLIENT_FILE), b"another client").unwrap();
+        retire_outdated_client_identity(dir.path()).unwrap();
+        assert!(!identity.exists());
     }
 
     #[test]

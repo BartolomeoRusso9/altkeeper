@@ -1,6 +1,6 @@
 pub mod remote_v3;
 
-use crate::auth::grandslam::GrandSlam;
+use crate::auth::grandslam::{CLIENT_APP_NAME, GrandSlam};
 use plist::Dictionary;
 use plist_macro::plist;
 use reqwest::header::HeaderMap;
@@ -97,7 +97,8 @@ impl AnisetteData {
             "loc": "en_US",
             "pbe": "false",
             "prkgen": "true",
-            "svct": "iCloud"
+            "svct": "iCloud",
+            "capp": CLIENT_APP_NAME
         });
 
         for (key, value) in headers {
