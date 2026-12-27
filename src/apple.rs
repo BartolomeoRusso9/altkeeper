@@ -339,6 +339,10 @@ fn anisette_provider(dir: &Path) -> Result<RemoteV3AnisetteProvider, String> {
 /// provisioning resta in `state/anisette-client`: se manca (versioni fino alla 0.6.0) o è
 /// diverso, l'identità salvata va messa da parte.
 fn retire_outdated_client_identity(dir: &Path) -> Result<(), String> {
+    // Dashboard e ponte AltStore possono arrivare qui insieme: senza lock il secondo metterebbe
+    // da parte l'identità nuova creata dal primo, o fallirebbe sul rename.
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let marker = dir.join(STATE_DIR).join(ANISETTE_CLIENT_FILE);
     let current = [
         CLIENT_INFO,
@@ -683,6 +687,29 @@ mod tests {
         std::fs::write(state.join(ANISETTE_CLIENT_FILE), b"another client").unwrap();
         retire_outdated_client_identity(dir.path()).unwrap();
         assert!(!identity.exists());
+    }
+
+    #[test]
+    fn concurrent_callers_retire_the_old_identity_once() {
+        for _ in 0..50 {
+            let dir = tempfile::tempdir().unwrap();
+            let state = dir.path().join(STATE_DIR);
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("anisette_state"), b"old").unwrap();
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        start.wait();
+                        retire_outdated_client_identity(dir.path()).unwrap();
+                        // Like provisioning: the replacement must survive the other callers.
+                        std::fs::write(state.join("anisette_state"), b"new").unwrap();
+                    });
+                }
+            });
+            assert_eq!(std::fs::read(state.join("anisette_state")).unwrap(), b"new");
+            assert_eq!(std::fs::read(state.join("anisette_state.stale")).unwrap(), b"old");
+        }
     }
 
     #[test]
