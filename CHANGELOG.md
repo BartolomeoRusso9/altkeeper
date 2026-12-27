@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.1
+
+### Fixed
+- **Apple ID sign-in failing since late December 2026** with HTTP 503, `-20970` or `-29004`
+  "environment mismatch" (#45). AltKeeper now presents itself to Apple as one consistent, current
+  Mac/Xcode client, as isideload 1.0.2 does, instead of relaying the outdated client information
+  returned by the Anisette servers. The saved Anisette identity was provisioned as the old client,
+  so it is replaced once after the update (the old one is kept as `state/anisette_state.stale`).
+  **Apple may ask for a verification code again**: sign in once from the dashboard, because
+  automatic renewals cannot answer it.
+
 ## 0.6.0
 
 ### Fixed

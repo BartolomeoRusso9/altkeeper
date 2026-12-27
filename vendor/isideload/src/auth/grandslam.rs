@@ -20,8 +20,17 @@ use crate::sideload::cert_identity::APPLE_ROOT;
 use crate::{SideloadError, anisette::AnisetteClientInfo, util::plist::PlistDataExtract};
 
 const URL_BAG: &str = "https://gsa.apple.com/grandslam/GsService2/lookup";
-const URL_BAG_CLIENT_INFO: &str =
-    "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+
+// [altkeeper patch, from isideload 1.0.2] The client identity presented to Apple. Since December
+// 2026 GrandSlam rejects logins (HTTP 503, -20970, -29004 "environment mismatch") when these
+// values are outdated or disagree with each other, so they must be updated together. The anisette
+// identity must also have been provisioned with them.
+pub const CLIENT_INFO: &str =
+    "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+pub const CLIENT_USER_AGENT: &str = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
+pub const CLIENT_SERIAL_NUMBER: &str = "C02000000000";
+pub const CLIENT_APP_NAME: &str = "Xcode";
+pub const CLIENT_BUNDLE_ID: &str = "com.apple.dt.Xcode";
 
 /// Con ALTKEEPER_DEBUG (o la vecchia ALTREFRESH_DEBUG) impostata, stampa su stderr come risponde Apple a ogni richiesta:
 /// stato, versione HTTP, intestazioni e, se è un errore, il corpo. Mai il corpo di una richiesta
@@ -63,14 +72,9 @@ impl GrandSlam {
     /// Fetch the URL bag from GrandSlam and cache it
     pub async fn fetch_url_bag(
         client: &reqwest_middleware::ClientWithMiddleware,
-        mut base_headers: HeaderMap,
+        base_headers: HeaderMap,
     ) -> Result<Dictionary, Report> {
         debug!("Fetching URL bag from GrandSlam");
-        // Sending the android client info gets us the wrong url bag, so we lie for this request
-        base_headers.insert(
-            "X-Mme-Client-Info",
-            HeaderValue::from_str(URL_BAG_CLIENT_INFO)?,
-        );
         let n = GS_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
         let started = Instant::now();
         let resp = client
@@ -299,6 +303,18 @@ impl GrandSlam {
             HeaderValue::from_str(&client_info.user_agent)?,
         );
         headers.insert(
+            "X-Apple-Client-App-Name",
+            HeaderValue::from_static(CLIENT_APP_NAME),
+        );
+        headers.insert(
+            "X-Apple-I-Client-Bundle-Id",
+            HeaderValue::from_static(CLIENT_BUNDLE_ID),
+        );
+        headers.insert(
+            "X-Apple-I-SRL-NO",
+            HeaderValue::from_static(CLIENT_SERIAL_NUMBER),
+        );
+        headers.insert(
             "X-Xcode-Version",
             HeaderValue::from_static("27.0 (27A5218g)"),
         );
@@ -380,5 +396,32 @@ impl GrandSlamErrorChecker for Dictionary {
         }
 
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Apple answers -29004 when the parts of the client identity disagree.
+    #[test]
+    fn requests_present_one_consistent_client_identity() {
+        let info = AnisetteClientInfo {
+            client_info: CLIENT_INFO.to_string(),
+            user_agent: CLIENT_USER_AGENT.to_string(),
+        };
+        for sms in [false, true] {
+            let headers = GrandSlam::base_headers(&info, sms).unwrap();
+            for (name, expected) in [
+                ("X-Mme-Client-Info", CLIENT_INFO),
+                ("User-Agent", CLIENT_USER_AGENT),
+                ("X-Apple-I-SRL-NO", CLIENT_SERIAL_NUMBER),
+                ("X-Apple-Client-App-Name", "Xcode"),
+                ("X-Apple-I-Client-Bundle-Id", "com.apple.dt.Xcode"),
+                ("X-Apple-App-Info", "com.apple.gs.xcode.auth"),
+            ] {
+                assert_eq!(headers.get(name).unwrap(), expected, "{name}");
+            }
+        }
     }
 }

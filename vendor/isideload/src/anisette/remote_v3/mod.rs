@@ -22,7 +22,7 @@ use crate::anisette::{
     AnisetteDataResponse,
     remote_v3::{state::AnisetteState, websocket::WsMessage},
 };
-use crate::auth::grandslam::GrandSlam;
+use crate::auth::grandslam::{CLIENT_INFO, CLIENT_USER_AGENT, GrandSlam};
 use crate::util::plist::PlistDataExtract;
 use crate::util::storage::{SideloadingStorage, new_storage};
 
@@ -119,27 +119,13 @@ impl AnisetteProvider for RemoteV3AnisetteProvider {
         self.fetch_headers(Some(sim)).await
     }
 
-    // Can be hardcoded, but apple is changing things so much nowadays it makes more sense to just get it from the server
+    // [altkeeper patch, from isideload 1.0.2] Hardcoded: what the public anisette servers return
+    // from /v3/client_info is outdated and Apple no longer accepts it.
     async fn get_client_info(&self) -> Result<AnisetteClientInfo, Report> {
-        let info = self
-            .client
-            .get(format!("{}/v3/client_info", self.url))
-            .send()
-            .await
-            .context("Failed to request /v3/client_info from anisette server")?
-            .error_for_status()
-            .context("anisette server returned an error for /v3/client_info")?
-            .json::<AnisetteClientInfo>()
-            .await
-            .context("Failed to parse /v3/client_info response")?;
-
-        // let info = AnisetteClientInfo {
-        //     client_info:
-        //         "<Pixel 7> <Android;14;UQ1A.240205.002> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-        //             .to_string(),
-        //     user_agent: "akd/1.0 CFNetwork/808.1.4".to_string(),
-        // };
-        Ok(info)
+        Ok(AnisetteClientInfo {
+            client_info: CLIENT_INFO.to_string(),
+            user_agent: CLIENT_USER_AGENT.to_string(),
+        })
     }
 
     async fn provision(&mut self, gs: &Arc<GrandSlam>, force_reset: bool) -> Result<(), Report> {
