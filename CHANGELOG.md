@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 ### Fixed
 - **Apple ID sign-in failing since late December 2026** with HTTP 503, `-20970` or `-29004`
