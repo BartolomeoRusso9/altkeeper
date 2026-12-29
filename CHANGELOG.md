@@ -1,11 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 ### Added
 - **Export signing certificate (.p12)** in the dashboard's Apple ID card (#47): downloads the
   existing certificate and private key, protected by a password you choose, for tools such as
   LiveContainer and SideInstaller. It never creates or revokes certificates.
+- **First-run checklist** in the dashboard: pair, sign in, install, turn on automatic renewal. Each
+  step is ticked off when it is done, and the checklist can be skipped.
+
+### Changed
+- **Redesigned dashboard.** It opens with what expires next, whether automatic renewal will take
+  care of it in time, and whether the iPhone is reachable. The sections are now Apps, Install,
+  Settings and Activity, in a bar at the bottom on phones. Profiles and backups moved to a
+  collapsed section under Apps, and the optional install settings under **More options**.
+- Better keyboard and screen reader support: arrow keys between sections, labelled dialogs that
+  keep the focus, visible focus, larger buttons.
 
 ## 0.6.1
 

@@ -15,8 +15,10 @@ web bind requires `ALTKEEPER_WEB_PIN` (at least four characters). A loopback-onl
 require a PIN. The web service has no HTTPS; keep it on a trusted network and never forward its
 port directly to the Internet.
 
-The dashboard displays phone reachability, apps and expiry dates, logs, and renewal status. It
-also provides Apple sign-in, pairing, device profiles, Anisette selection, renewal scheduling, and
+The dashboard has four sections: **Apps** (what expires next, phone reachability, apps, profiles and
+backups), **Install** (IPA files, sources, JIT), **Settings** and **Activity** (past renewals and
+logs). Until the iPhone is set up, Apps shows a checklist of the steps left. The dashboard also
+provides Apple sign-in, pairing, device profiles, Anisette selection, renewal scheduling, and
 profile management. See [Accounts and renewals](accounts-and-renewals.md) for credential and
 scheduling behavior.
 
