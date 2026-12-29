@@ -2682,6 +2682,9 @@ $("btn-logout").onclick = async () => {
   try {
     await api("/api/logout", {});
     showForm = false;
+    // The export form belongs to the account: do not leave its password to the next one.
+    closeCertExport();
+    banner("cert-export-result", "");
   } catch (e) {
     clientLoginMsg = { text: e.message, kind: "bad" };
     banner("login-msg", e.message, "bad");
@@ -2771,6 +2774,8 @@ $("login-form").onsubmit = async (ev) => {
       save_password: $("save-pw").checked,
     });
     $("apple-pw").value = "";
+    closeCertExport();
+    banner("cert-export-result", "");
   } catch (e) {
     clientLoginMsg = { text: e.message, kind: "bad" };
     banner("login-msg", e.message, "bad");
