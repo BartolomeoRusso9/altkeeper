@@ -15,7 +15,9 @@ bind web non locale richiede `ALTKEEPER_WEB_PIN` (almeno quattro caratteri). Un 
 loopback non richiede il PIN. Il servizio web non usa HTTPS: mantienilo su una rete fidata e non
 inoltrare la porta direttamente su Internet.
 
-La pagina mostra raggiungibilità del telefono, app e scadenze, log e stato dei rinnovi. Offre anche
+La pagina ha quattro sezioni: **Apps** (prossima scadenza, raggiungibilità del telefono, app,
+profili e backup), **Install** (file IPA, sorgenti, JIT), **Settings** e **Activity** (rinnovi
+passati e log). Finché l'iPhone non è configurato, Apps mostra i passi che mancano. Offre anche
 accesso Apple, pairing, profili dispositivo, scelta Anisette, pianificazione rinnovi e gestione dei
 profili. Per password e pianificazione, vedi [Account e rinnovi](accounts-and-renewals.md).
 

@@ -311,3 +311,44 @@ checkLogPolling().catch(error => { console.error(error); process.exitCode = 1; }
   assert.equal(select.children[0].textContent, "Load running apps first");
   console.log("JIT options, selection and busy-state polling OK");
 }
+
+// The Apps section opens with what expires next. It must never promise a renewal that comes too
+// late, and the setup steps must not hide a dashboard that already works.
+{
+  const context = vm.createContext({});
+  for (const name of ["heroStatus", "setupNeeded", "setupSteps"]) {
+    const fn = embedded[1].match(new RegExp("function " + name + "\\(s\\) \\{[\\s\\S]*?\\r?\\n\\}"));
+    assert(fn, "missing helper: " + name);
+    vm.runInContext(fn[0], context);
+  }
+  const at = iso => Date.parse(iso) / 1000;
+  const app = (label, days, expires) => ({ label, days, expires });
+  const make = changes => ({
+    pairing: true, account: { present: true, password_saved: true }, phone: { reachable: true },
+    auto_renew: { enabled: true, min_days: 3, next_run: at("2026-12-30T06:00:00Z") },
+    apps: [app("AltStore", 2, "2026-12-31T20:00:00Z"), app("Delta", 5, "2027-01-03T20:00:00Z")],
+    ...changes,
+  });
+  const run = (name, s) => { context.input = s; return vm.runInContext(name + "(input)", context); };
+  const hero = changes => run("heroStatus", make(changes));
+  assert.equal(hero({}).title, "AltStore expires in 2 days");
+  assert(hero({}).sub.startsWith("Automatic renewal will take care of it"));
+  assert(hero({ auto_renew: { enabled: false } }).sub.includes("is off"));
+  assert(hero({ phone: { reachable: false } }).sub.includes("not reachable"));
+  const today = hero({ apps: [app("AltStore", 0, "2026-12-30T02:00:00Z")] });
+  assert.equal(today.title, "AltStore expires today");
+  assert(today.sub.includes("too late") && today.urgent);
+  const expired = hero({ apps: [app("A", -1, "2026-12-28T00:00:00Z"), app("B", -1, "2026-12-28T00:00:00Z")] });
+  assert.equal(expired.title, "2 apps have expired");
+  assert(expired.sub.includes("Renew them now"));
+  assert.equal(hero({ apps: [] }).title, "No apps yet");
+  assert.equal(hero({ apps: [], phone: { reachable: false } }).title, "iPhone not reachable");
+
+  assert.equal(run("setupNeeded", make({})), false);
+  assert.equal(run("setupNeeded", make({ auto_renew: { enabled: false } })), false, "cron users keep their dashboard");
+  assert.equal(run("setupNeeded", make({ apps: [], phone: { reachable: false } })), false, "an unreachable iPhone is not a new one");
+  assert.equal(run("setupNeeded", make({ apps: [] })), true);
+  assert.equal(run("setupNeeded", make({ pairing: false })), true);
+  assert.equal(run("setupNeeded", make({ account: { present: false } })), true);
+  console.log("Status headline and setup steps OK");
+}

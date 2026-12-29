@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>AltKeeper</title>
 <meta name="theme-color" content="#f5f6f8">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
@@ -11,8 +11,6 @@
 <style>
   :root {
     --bg: #edf4f4;
-    --bg-pattern: radial-gradient(circle at 15% 0%, rgba(1, 120, 132, 0.10) 0%, transparent 50%),
-                  radial-gradient(circle at 85% 10%, rgba(43, 179, 173, 0.10) 0%, transparent 45%);
     --card: #ffffff;
     --card-alt: #f4f9f9;
     --text: #0c1f22;
@@ -33,13 +31,16 @@
     --urgent-bg: #fde6e3;
     --track: #dce9ea;
     --surface: #f4f9f9;
+    --hero: #015c65;
+    --hero-urgent: #8f1d14;
+    --control: #b4cccd;
+    --switch-off: #7b9698;
+    --tint: #dff0f0;
     --card-shadow: 0 8px 24px -4px rgba(1, 92, 104, 0.08), 0 2px 6px -1px rgba(1, 92, 104, 0.04);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #071114;
-      --bg-pattern: radial-gradient(circle at 18% 0%, rgba(1, 120, 132, 0.22) 0%, transparent 52%),
-                    radial-gradient(circle at 82% 8%, rgba(43, 179, 173, 0.14) 0%, transparent 48%);
       --card: #0d1b20;
       --card-alt: #112329;
       --text: #fcfbf5;
@@ -60,6 +61,11 @@
       --urgent-bg: #3b1515;
       --track: #162b31;
       --surface: #112329;
+      --hero: #063f46;
+      --hero-urgent: #5c1710;
+      --control: #2c4d55;
+      --switch-off: #4d6c72;
+      --tint: #12343a;
       --card-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(134, 197, 188, 0.08);
     }
   }
@@ -72,122 +78,78 @@
   }
   body {
     background-color: var(--bg);
-    background-image: var(--bg-pattern);
-    background-attachment: fixed;
     color: var(--text);
     font: 15px/1.48 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
   main {
-    max-width: 1140px; width: 100%; margin: 0 auto; padding: 18px 18px 44px;
+    width: 100%; padding: 0 0 32px;
   }
 
-  /* Creative Topbar Hero */
-  .topbar {
-    position: relative;
-    overflow: hidden;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 16px;
-    margin: 0 0 20px;
-    padding: 20px 24px;
-    border-radius: 22px;
-    background: linear-gradient(135deg, #015864 0%, #017482 48%, #159491 100%);
-    color: #fcfbf5;
-    box-shadow: 0 14px 32px -6px rgba(1, 116, 130, 0.38), inset 0 1px 0 rgba(252, 251, 245, 0.22);
-    border: 1px solid rgba(134, 197, 188, 0.28);
+  .wrap { width: 100%; max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  input[type=checkbox] { width: 20px; height: 20px; margin: 0; flex-shrink: 0; accent-color: var(--accent); }
+
+  /* App bar: brand, sections, device */
+  .appbar { background: var(--card); border-bottom: 1px solid var(--line); }
+  .appbar .wrap { display: flex; align-items: center; gap: 12px 20px; padding-top: 11px; padding-bottom: 11px; }
+  .brand { display: flex; align-items: center; gap: 11px; flex-shrink: 0; }
+  .brand-mark { display: block; width: 40px; height: 40px; border-radius: 11px; object-fit: cover; }
+  .brand h1 { margin: 0; font-size: 1.2rem; font-weight: 700; }
+  .appbar-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 0; }
+  .appbar-tools select { width: auto; max-width: 190px; min-width: 0; min-height: 44px; font-weight: 600; }
+  .icon-btn { width: 44px; height: 44px; min-height: 44px; padding: 0; flex-shrink: 0; }
+
+  .category-nav { display: flex; gap: 4px; }
+  .category-tab {
+    min-height: 44px; padding: 0 14px; gap: 8px; border: 0; border-radius: 10px;
+    background: transparent; color: var(--muted); font-weight: 600; white-space: nowrap;
   }
-  .topbar::before {
-    content: "";
-    position: absolute;
-    right: -36px;
-    top: -54px;
-    width: 240px;
-    height: 240px;
-    border-radius: 54px;
-    background: rgba(134, 197, 188, 0.14);
-    transform: rotate(45deg);
-    pointer-events: none;
+  .category-tab:hover:not(.active) { background: var(--card-alt); color: var(--text); }
+  .category-tab.active { background: var(--tint); color: var(--accent); }
+
+  /* Status first: what expires next, and whether it is taken care of */
+  .hero { background: var(--hero); color: #ffffff; }
+  .hero.urgent { background: var(--hero-urgent); }
+  .hero .wrap { display: flex; flex-direction: column; gap: 26px; padding-top: 34px; padding-bottom: 34px; }
+  .hero-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; }
+  .hero-text { flex: 1 1 340px; min-width: 0; }
+  .hero h2 { margin: 0; font-size: clamp(1.65rem, 4vw, 2.25rem); line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; }
+  .hero-text p { margin: 8px 0 0; font-size: 1.05rem; color: rgba(255, 255, 255, .88); max-width: 62ch; }
+  .hero-action { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+  .hero-action button { min-height: 48px; padding: 0 22px; background: #ffffff; color: #015c65; border-color: #ffffff; font-size: 1rem; font-weight: 700; }
+  .hero-action button:hover:not(:disabled) { background: #e4f3f3; border-color: #e4f3f3; }
+  .hero-action button:disabled { opacity: 1; background: rgba(255, 255, 255, .16); border-color: transparent; color: rgba(255, 255, 255, .8); }
+  .hero-action p { margin: 0; font-size: .88rem; color: rgba(255, 255, 255, .88); }
+  .hero-facts { display: flex; flex-wrap: wrap; gap: 18px 52px; margin: 0; }
+  .hero-facts dt { font-size: .88rem; color: rgba(255, 255, 255, .8); }
+  .hero-facts dd { margin: 3px 0 0; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .hero-facts .link { min-height: 28px; padding: 0 4px; border: 0; background: none; color: #ffffff; text-decoration: underline; }
+  .hero-facts .link:hover:not(:disabled) { background: none; }
+  .hero :focus-visible { outline-color: #ffffff; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, .5); flex-shrink: 0; }
+  .dot.ok { background: #7ee2b8; }
+  .dot.bad { background: #ffb4a8; }
+
+  /* First run */
+  .setup { max-width: 760px; margin: 0 auto; padding: 44px 0 20px; }
+  .setup h2 { margin: 0; font-size: clamp(1.65rem, 4vw, 2.25rem); line-height: 1.15; }
+  .setup > p { margin: 8px 0 24px; font-size: 1.05rem; color: var(--muted); }
+  .setup ol { list-style: none; margin: 0; padding: 0; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+  .setup li { display: flex; align-items: flex-start; gap: 16px; padding: 18px 22px; }
+  .setup li + li { border-top: 1px solid var(--line); }
+  .setup li.current { background: var(--tint); }
+  .setup-num {
+    width: 36px; height: 36px; flex-shrink: 0; border-radius: 50%; border: 2px solid var(--control);
+    display: grid; place-items: center; font-weight: 700; color: var(--muted); background: var(--card);
   }
-  .topbar::after {
-    content: "";
-    position: absolute;
-    right: 12px;
-    top: -22px;
-    width: 150px;
-    height: 150px;
-    border-radius: 38px;
-    background: rgba(252, 251, 245, 0.08);
-    transform: rotate(45deg);
-    pointer-events: none;
-  }
-  .brand {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: 15px;
-    min-width: 0;
-  }
-  .brand-mark {
-    display: block; width: 48px; height: 48px; border-radius: 14px; object-fit: cover;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24); flex-shrink: 0;
-    border: 2px solid rgba(252, 251, 245, 0.24);
-  }
-  .topbar h1 {
-    font-size: 1.55rem;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    margin: 0;
-    color: #fcfbf5;
-  }
-  .topbar .sub {
-    margin: 4px 0 0;
-    color: rgba(252, 251, 245, 0.86);
-    font-size: 0.88rem;
-  }
-  .qr-btn {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    border-radius: 13px;
-    font-weight: 700;
-    font-size: 0.88rem;
-    padding: 9px 15px;
-    background: rgba(252, 251, 245, 0.16);
-    border: 1px solid rgba(252, 251, 245, 0.35);
-    color: #fcfbf5;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    cursor: pointer;
-    transition: transform .15s ease, background .15s ease, box-shadow .15s ease;
-  }
-  .qr-btn:hover {
-    background: rgba(252, 251, 245, 0.26);
-    border-color: #fcfbf5;
-    transform: translateY(-1px);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
-  }
-  .device-actions {
-    display: inline-flex; align-items: center; gap: 8px;
-    background: rgba(252, 251, 245, 0.14); border: 1px solid rgba(252, 251, 245, 0.28);
-    border-radius: 13px; padding: 5px 12px;
-  }
-  .device-actions label {
-    margin: 0; font-size: 0.65rem; font-weight: 800; letter-spacing: 0.05em; color: rgba(252, 251, 245, 0.82);
-    display: block;
-  }
-  .device-actions select {
-    background: transparent; border: 0; color: #fcfbf5; font-weight: 700; font-size: 0.88rem;
-    padding: 0; cursor: pointer; outline: none;
-  }
-  .device-actions select option {
-    background: #0d1b20; color: #fcfbf5;
-  }
+  .setup li.current .setup-num, .setup li.done .setup-num { background: #017884; border-color: #017884; color: #ffffff; }
+  .setup-body { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+  .setup-copy { flex: 1 1 220px; min-width: 0; }
+  .setup-copy h3 { margin: 0; font-size: 1.05rem; }
+  .setup-copy p { margin: 3px 0 0; color: var(--muted); }
+  .setup li:not(.current) .setup-body button { display: none; }
+  .setup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
 
   /* Responsive 2-column Bento Grid */
   .dashboard-grid {
@@ -207,7 +169,7 @@
     min-width: 0;
     max-width: 100%;
   }
-  #logs {
+  #logs, .hist {
     grid-column: 1 / -1;
   }
 
@@ -219,33 +181,17 @@
     border-radius: 18px;
     padding: 18px 20px;
     margin: 0 0 16px;
-    box-shadow: var(--card-shadow);
-    transition: border-color .18s ease, box-shadow .18s ease;
   }
   .card:last-child { margin-bottom: 0; }
-  .card:hover {
-    border-color: rgba(24, 152, 148, 0.38);
-    box-shadow: 0 10px 26px -4px rgba(1, 92, 104, 0.10);
-  }
   .card h2 {
-    font-size: 1.08rem;
-    font-weight: 750;
+    font-size: 1.25rem;
+    font-weight: 700;
     margin: 0 0 12px;
     display: flex;
     align-items: center;
     gap: 9px;
     color: var(--text);
   }
-  .card h2::before {
-    content: "";
-    display: inline-block;
-    width: 4px;
-    height: 18px;
-    border-radius: 999px;
-    background: var(--accent-gradient);
-    flex-shrink: 0;
-  }
-
   .divider { height: 1px; background: var(--line); margin: 16px 0; }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .item-head { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
@@ -288,15 +234,13 @@
     border: 1px solid var(--line); margin-top: 10px;
   }
   .nested > div + div { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
-  .mini { font-size: .82rem; padding: 7px 10px; min-height: 36px; }
+  .mini { font-size: .88rem; padding: 7px 12px; min-height: 40px; }
   select, input[type=time] {
     font: inherit; font-size: 15px; padding: 9px 12px; border: 1px solid var(--line);
     border-radius: 11px; background: var(--card-alt); color: var(--text);
   }
 
   @media (max-width: 420px) {
-    main { padding: 12px 12px 36px; }
-    .topbar { padding: 16px; border-radius: 18px; }
     .item-head { gap: 6px; }
     .item-head button { width: 90px; flex-basis: 90px; padding: 8px 3px; font-size: .77rem; white-space: normal; }
     .action-row { gap: 6px; }
@@ -329,22 +273,23 @@
   ul.plain li { padding: 12px 0; border-top: 1px solid var(--line); }
   ul.plain li:first-child { border-top: 0; padding-top: 0; }
 
-  /* App Cards */
-  #apps > li {
-    background: var(--card-alt);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: 13px 14px;
-    margin-bottom: 10px;
-    transition: border-color .15s ease;
+  /* App rows */
+  .app-row { display: flex; align-items: center; gap: 14px; }
+  .app-icon {
+    width: 46px; height: 46px; flex-shrink: 0; border-radius: 12px; background: #017884; color: #ffffff;
+    display: grid; place-items: center; font-size: 1.25rem; font-weight: 700;
   }
-  #apps > li:last-child { margin-bottom: 0; }
-  #apps > li:hover { border-color: var(--accent); }
+  .app-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
+  .app-line .app-name { word-break: normal; }
+  .app-line .when { color: var(--ok); font-size: .92rem; font-weight: 600; }
+  .app-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .app-actions .icon-btn svg { transition: transform .15s ease; }
+  .app-actions [aria-expanded="true"] svg { transform: rotate(180deg); }
 
-  .bar { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 9px; }
+  .bar { height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 9px; }
   .bar > span {
     display: block; height: 100%; border-radius: 999px;
-    background: linear-gradient(90deg, #017884 0%, #2bb3ad 100%);
+    background: var(--ok);
     transition: width .3s ease;
   }
   li.soon .bar > span { background: var(--soon); }
@@ -354,41 +299,31 @@
 
   button {
     display: inline-flex; align-items: center; justify-content: center; text-align: center;
-    min-height: 42px; line-height: 1.25; font: inherit; font-weight: 650; border-radius: 12px;
+    min-height: 44px; line-height: 1.25; font: inherit; font-weight: 650; border-radius: 12px;
     padding: 9px 14px; cursor: pointer;
-    border: 1px solid var(--line); background: var(--card-alt); color: var(--text);
-    transition: border-color .15s ease, background .15s ease, transform .12s ease, box-shadow .15s ease;
+    border: 1px solid var(--control); background: var(--card); color: var(--text);
+    transition: border-color .15s ease, background .15s ease;
   }
   button:hover:not(:disabled) {
     border-color: var(--accent);
     background: var(--card);
   }
-  button.primary {
-    background: var(--accent-gradient);
-    color: var(--accent-text);
-    border: 1px solid rgba(134, 197, 188, 0.28);
-    box-shadow: 0 4px 12px var(--accent-glow);
-  }
-  button.primary:hover:not(:disabled) {
-    filter: brightness(1.06);
-    transform: translateY(-1px);
-    box-shadow: 0 6px 16px var(--accent-glow);
-  }
-  button.primary:active:not(:disabled) { transform: translateY(0); }
+  button.primary { background: #017884; color: #ffffff; border-color: #017884; }
+  button.primary:hover:not(:disabled) { background: #016974; border-color: #016974; }
   button.danger {
-    border-color: rgba(220, 53, 69, 0.45);
-    color: #ff6b7a;
-    background: rgba(220, 53, 69, 0.08);
+    border-color: var(--urgent);
+    color: var(--urgent);
+    background: transparent;
   }
   button.danger:hover:not(:disabled) {
-    background: rgba(220, 53, 69, 0.18);
-    border-color: #ff6b7a;
+    background: var(--urgent-bg);
+    border-color: var(--urgent);
   }
   button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
 
   label { display: block; font-weight: 600; margin: 10px 0 4px; font-size: .90rem; }
   label.check { font-weight: 400; display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
-  input[type=text], input[type=password], input[type=email], input[type=tel], input[type=url] {
+  input[type=text], input[type=password], input[type=email], input[type=tel], input[type=url], input[type=search] {
     width: 100%; font: inherit; font-size: 15px; padding: 10px 13px; border-radius: 11px;
     border: 1px solid var(--line); background: var(--card-alt); color: var(--text);
     transition: border-color .15s ease, box-shadow .15s ease;
@@ -445,7 +380,7 @@
     display: flex; justify-content: space-between; align-items: center; gap: 12px;
   }
   .modal-hero h3 { margin: 0; font-size: 1.08rem; font-weight: 750; color: #fcfbf5; display: flex; align-items: center; gap: 9px; }
-  .modal-hero p { margin: 3px 0 0; font-size: 0.82rem; color: rgba(252, 251, 245, 0.84); }
+  .modal-hero p { margin: 3px 0 0; font-size: 0.88rem; color: rgba(252, 251, 245, 0.88); }
   .modal-close-btn {
     width: 34px; height: 34px; min-height: 34px; border-radius: 10px; padding: 0;
     background: rgba(252, 251, 245, 0.16); border: 1px solid rgba(252, 251, 245, 0.28);
@@ -535,14 +470,13 @@
     padding: 3px; border-radius: 11px; background: var(--surface); border: 1px solid var(--line);
   }
   .view-btn {
-    min-height: 28px; padding: 4px 9px; border-radius: 8px; border: 0;
+    min-height: 34px; padding: 4px 10px; border-radius: 8px; border: 0;
     background: transparent; color: var(--muted); font-size: 0.76rem; font-weight: 700;
     display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
   }
   .view-btn:hover:not(:disabled) { background: transparent; color: var(--text); }
   .view-btn.active {
-    background: var(--accent-gradient); color: #fcfbf5;
-    box-shadow: 0 2px 6px var(--accent-glow);
+    background: var(--tint); color: var(--accent);
   }
   .app-bundle-sub {
     font: 500 0.76rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -555,32 +489,17 @@
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
     gap: 12px;
   }
-  #apps.view-grid > li {
-    margin-bottom: 0; padding: 14px; display: flex; flex-direction: column; justify-content: space-between;
-    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
-  }
-  #apps.view-grid .item-head {
-    flex-direction: column; align-items: stretch; gap: 10px;
-  }
-  #apps.view-grid .app-card-top {
-    display: flex; align-items: center; gap: 11px; min-width: 0;
-  }
-  #apps.view-grid .app-card-actions {
-    display: flex; gap: 6px; width: 100%;
-  }
-  #apps.view-grid .app-card-actions button {
-    flex: 1 1 0; width: auto; min-height: 34px; font-size: 0.79rem;
-  }
+  #apps.view-grid > li { padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+  #apps.view-grid .app-row { flex-wrap: wrap; }
+  #apps.view-grid .app-actions { width: 100%; }
+  #apps.view-grid .app-actions button:first-child { flex: 1 1 0; }
 
   /* Compact Mode for #apps */
-  #apps.view-compact > li {
-    padding: 8px 12px; margin-bottom: 6px; border-radius: 11px;
-  }
-  #apps.view-compact .bar, #apps.view-compact .app-bundle-sub, #apps.view-compact .app-last-renew {
-    display: none;
-  }
+  #apps.view-compact > li { padding: 6px 0; }
+  #apps.view-compact .bar { display: none; }
+  #apps.view-compact .app-icon { width: 32px; height: 32px; border-radius: 9px; font-size: .95rem; }
 
-  .profile-check { width: 18px; height: 18px; cursor: pointer; margin-right: 4px; accent-color: var(--accent); flex-shrink: 0; }
+  .profile-check { cursor: pointer; margin-right: 4px; accent-color: var(--accent); flex-shrink: 0; }
   .bulk-bar {
     display: flex; justify-content: space-between; align-items: center;
     margin: 10px 0 12px; padding: 8px 12px; border-radius: 10px;
@@ -600,7 +519,7 @@
     font: inherit; font-size: .82rem; font-weight: 700;
     padding: 7px 14px; margin-right: 12px; border-radius: 9px;
     border: 1px solid rgba(134, 197, 188, 0.35);
-    background: var(--accent-gradient); color: var(--accent-text);
+    background: #017884; color: #ffffff;
     cursor: pointer; transition: filter .15s ease;
   }
   input[type=file]::file-selector-button:hover {
@@ -610,96 +529,10 @@
     width: 100%;
     cursor: pointer;
   }
-  .device-actions select {
-    width: auto;
-  }
-  .device-add {
-    min-height: 32px; padding: 5px 11px; border-radius: 9px;
-    font-size: .78rem; font-weight: 700;
-    background: rgba(252, 251, 245, 0.18); color: #fcfbf5;
-    border: 1px solid rgba(252, 251, 245, 0.32);
-  }
-  .device-add:hover:not(:disabled) {
-    background: rgba(252, 251, 245, 0.28); border-color: #fcfbf5; color: #fcfbf5;
-  }
   .device-create {
     display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;
     background: var(--card); border: 1px solid var(--line); border-radius: 16px;
-    padding: 14px 18px; margin-bottom: 18px; box-shadow: var(--card-shadow);
-  }
-
-  /* Live Status Pill in Topbar */
-  .live-pill {
-    position: relative; z-index: 1;
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 8px 14px; border-radius: 999px;
-    background: rgba(13, 46, 36, 0.55);
-    color: #6ee7b7;
-    border: 1px solid rgba(52, 211, 153, 0.42);
-    font-size: .8rem; font-weight: 700;
-    backdrop-filter: blur(8px);
-  }
-  .live-pulse {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: #34d399;
-    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.28);
-    animation: pulse-dot 2s infinite;
-  }
-  @keyframes pulse-dot {
-    0%, 100% { box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.28); }
-    50% { box-shadow: 0 0 0 6px rgba(52, 211, 153, 0.08); }
-  }
-
-  /* Story Banner: How Local Wi-Fi Auto-Renewal Works */
-  .story-card {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 18px;
-    padding: 18px 20px;
-    margin-bottom: 18px;
-    box-shadow: var(--card-shadow);
-  }
-  .story-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    margin-bottom: 14px;
-  }
-  .story-title {
-    font-size: .98rem; font-weight: 800; color: var(--text);
-    display: inline-flex; align-items: center; gap: 8px;
-  }
-  .story-badge {
-    font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em;
-    padding: 5px 12px; border-radius: 999px;
-    background: var(--ok-bg); color: var(--ok);
-    border: 1px solid rgba(52, 211, 153, 0.28);
-  }
-  .story-steps {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
-  }
-  @media (max-width: 880px) {
-    .story-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
-  @media (max-width: 520px) {
-    .story-steps { grid-template-columns: 1fr; }
-  }
-  .story-step {
-    background: var(--card-alt);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: 12px 14px;
-  }
-  .story-step-top {
-    display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
-    font-weight: 750; font-size: .85rem; color: var(--text);
-  }
-  .story-step-num {
-    width: 22px; height: 22px; border-radius: 7px;
-    background: var(--accent-gradient); color: #fcfbf5;
-    display: inline-flex; align-items: center; justify-content: center;
-    font-size: .75rem; font-weight: 800; flex-shrink: 0;
-  }
-  .story-step p {
-    margin: 0; font-size: .79rem; color: var(--muted); line-height: 1.45;
+    padding: 14px 18px; margin-top: 18px;
   }
 
   /* Inline Explanation Box */
@@ -709,45 +542,16 @@
     border-radius: 12px;
     background: var(--card-alt);
     border: 1px solid var(--line);
-    border-left: 3px solid var(--accent);
-    font-size: .81rem;
+    font-size: .88rem;
     color: var(--muted);
     line-height: 1.45;
   }
   .why-box strong { color: var(--text); }
 
-  /* Concept Explainer Button (!) */
+  /* Concept explainer button (?) */
   .concept-btn {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 21px !important;
-    height: 21px !important;
-    min-width: 21px !important;
-    min-height: 21px !important;
-    max-width: 21px !important;
-    max-height: 21px !important;
-    aspect-ratio: 1 / 1 !important;
-    border-radius: 50% !important;
-    font-size: 11.5px !important;
-    font-weight: 800 !important;
-    line-height: 1 !important;
-    font-family: system-ui, -apple-system, sans-serif !important;
-    padding: 0 !important;
-    margin-left: 6px !important;
-    flex-shrink: 0 !important;
-    align-self: center !important;
-    background: rgba(43, 179, 173, 0.16) !important;
-    color: var(--accent) !important;
-    border: 1.5px solid var(--accent) !important;
-    cursor: pointer !important;
-    transition: transform .15s ease, background .15s ease, color .15s ease, box-shadow .15s ease !important;
-  }
-  .concept-btn:hover {
-    background: var(--accent) !important;
-    color: #ffffff !important;
-    transform: scale(1.14) !important;
-    box-shadow: 0 0 0 3px var(--accent-glow) !important;
+    width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 50%; flex-shrink: 0;
+    border: 1px solid var(--control); background: transparent; color: var(--muted); font-size: .85rem; font-weight: 700;
   }
 
   /* Concept Modal Content */
@@ -768,77 +572,34 @@
   .concept-takeaway {
     padding: 12px 14px; border-radius: 11px;
     background: var(--card-alt); border: 1px solid var(--line);
-    border-left: 3px solid var(--accent);
-    font-size: 0.83rem; color: var(--text); line-height: 1.45;
-  }
-
-  /* Category Filter Navigation Bar */
-  .category-nav {
-    display: flex; align-items: center; gap: 8px; overflow-x: auto;
-    padding: 7px; margin-bottom: 22px;
-    background: var(--card); border: 1px solid var(--line);
-    border-radius: 16px; box-shadow: var(--card-shadow);
-    scrollbar-width: none; -webkit-overflow-scrolling: touch;
-  }
-  .category-nav::-webkit-scrollbar { display: none; }
-  .category-tab {
-    display: inline-flex; align-items: center; gap: 8px;
-    min-height: 38px; padding: 8px 15px; border-radius: 11px;
-    font-weight: 700; font-size: 0.85rem;
-    color: var(--muted); background: transparent;
-    border: 1px solid transparent; cursor: pointer;
-    white-space: nowrap; transition: all 0.15s ease;
-  }
-  .category-tab:hover:not(:disabled) {
-    color: var(--text); background: var(--card-alt); border-color: var(--line);
-  }
-  .category-tab.active {
-    color: var(--accent-text); background: var(--accent-gradient);
-    border-color: rgba(134, 197, 188, 0.35);
-    box-shadow: 0 4px 12px var(--accent-glow);
-  }
-  .tab-badge {
-    padding: 2px 7px; border-radius: 999px;
-    font-size: 0.72rem; font-weight: 800;
-    background: rgba(255, 255, 255, 0.22); color: currentColor;
-  }
-  .category-tab:not(.active) .tab-badge {
-    background: var(--track); color: var(--text);
+    font-size: 0.88rem; color: var(--text); line-height: 1.45;
   }
 
   /* Categorized Section Layout */
   .dashboard-categories {
-    display: flex; flex-direction: column; gap: 26px; width: 100%;
+    width: 100%;
   }
   .category-group {
-    display: flex; flex-direction: column; gap: 14px; width: 100%;
+    width: 100%;
   }
+  .category-group > .wrap, #apps-main > .wrap { padding-top: 26px; }
   .dashboard-categories[data-filter="apps"] .category-group:not([data-group="apps"]),
   .dashboard-categories[data-filter="tools"] .category-group:not([data-group="tools"]),
   .dashboard-categories[data-filter="settings"] .category-group:not([data-group="settings"]),
   .dashboard-categories[data-filter="logs"] .category-group:not([data-group="logs"]) {
     display: none !important;
   }
-  .cat-header {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    padding: 4px 4px 8px; border-bottom: 1px solid var(--line);
-  }
-  .cat-header-left {
-    display: flex; align-items: center; gap: 10px;
-  }
-  .cat-icon {
-    width: 32px; height: 32px; border-radius: 10px;
-    background: var(--card-alt); border: 1px solid var(--line);
-    color: var(--accent);
-    display: inline-flex; align-items: center; justify-content: center;
-    flex-shrink: 0;
-  }
-  .cat-title {
-    margin: 0; font-size: 1.05rem; font-weight: 800; color: var(--text);
-  }
-  .cat-sub {
-    margin: 1px 0 0; font-size: 0.8rem; color: var(--muted);
-  }
+  .cat-header { margin-bottom: 20px; }
+  .cat-title { margin: 0; font-size: clamp(1.5rem, 4vw, 1.9rem); line-height: 1.2; font-weight: 700; }
+  .cat-sub { margin: 6px 0 0; color: var(--muted); }
+  details.more { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; margin: 14px 0; }
+  details.more > summary, .advanced > summary { min-height: 48px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; cursor: pointer; font-weight: 600; list-style: none; padding: 8px 0; }
+  details.more > summary::-webkit-details-marker, .advanced > summary::-webkit-details-marker { display: none; }
+  details.more > summary::before, .advanced > summary::before { content: "›"; font-size: 1.4rem; line-height: 1; color: var(--accent); transition: transform .15s ease; }
+  details.more[open] > summary::before, .advanced[open] > summary::before { transform: rotate(90deg); }
+  details.more > summary .muted, .advanced > summary .muted { font-weight: 400; }
+  .advanced { margin-top: 20px; padding-top: 6px; padding-bottom: 6px; }
+  .advanced > .cat-grid { padding: 10px 0 14px; }
   .cat-grid {
     display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; width: 100%;
   }
@@ -849,21 +610,7 @@
       gap: 20px;
     }
     .cat-grid.apps-layout {
-      grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
-      align-items: stretch;
-    }
-    /* Apps tab: the job log grows down to the bottom of the right-hand column. */
-    .cat-grid.apps-layout > .cat-stack:first-child > .card {
-      flex: 1 1 auto; display: flex; flex-direction: column;
-    }
-    .cat-grid.apps-layout #app-job-slot,
-    .cat-grid.apps-layout #job {
-      flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0;
-    }
-    .cat-grid.apps-layout #job > button { align-self: flex-start; }
-    .cat-grid.apps-layout #job-log {
-      flex: 1 1 0; min-height: 160px; max-height: none;
-      contain: size; /* its text must not make the row taller than the right column */
+      grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
     }
   }
   .cat-stack {
@@ -903,7 +650,7 @@
   }
   .toggle-slider {
     position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
-    background-color: rgba(255, 255, 255, 0.16);
+    background-color: var(--switch-off);
     transition: .25s ease; border-radius: 24px;
     border: 1px solid rgba(255, 255, 255, 0.12);
   }
@@ -918,32 +665,60 @@
   .toggle-switch input:checked + .toggle-slider:before {
     transform: translateX(20px);
   }
+  .toggle-switch input:focus-visible + .toggle-slider { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  /* Phones: the sections become a bar at the bottom, always in reach */
+  @media (max-width: 820px) {
+    .wrap { padding: 0 16px; }
+    main { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+    .category-nav {
+      position: fixed; inset: auto 0 0 0; z-index: 50; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0;
+      padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px)); background: var(--card); border-top: 1px solid var(--line);
+    }
+    .category-tab { flex-direction: column; gap: 3px; min-height: 54px; padding: 0; font-size: .82rem; }
+    .category-tab.active { background: transparent; }
+    .hero .wrap { gap: 20px; padding-top: 24px; padding-bottom: 24px; }
+    .hero-action { width: 100%; align-items: stretch; }
+    .hero-facts { gap: 14px 32px; }
+    .category-group > .wrap, #apps-main > .wrap { padding-top: 18px; }
+    .card { padding: 16px; }
+    .setup { padding-top: 16px; }
+    .setup li { padding: 16px; }
+    .app-row { gap: 11px; }
+    .when-date { display: none; }
+  }
+  @media (max-width: 420px) {
+    .appbar .wrap { gap: 8px; }
+    .appbar-tools { gap: 6px; }
+    .brand h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .app-icon { width: 40px; height: 40px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 </style>
 </head>
 <body>
-<main>
-
-<header class="topbar">
+<header class="appbar">
+  <div class="wrap">
     <div class="brand">
       <img class="brand-mark" src="/apple-touch-icon.png" alt="" aria-hidden="true">
-      <div>
-        <h1>AltKeeper</h1>
-        <p class="sub" data-i18n="Keeps your iPhone apps alive by renewing their profiles.">Keeps your iPhone apps alive by renewing their profiles.</p>
-      </div>
+      <h1>AltKeeper</h1>
     </div>
-    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-      <span class="live-pill" title="Local background renewal server is active"><span class="live-pulse"></span> Local Wi-Fi Server Active</span>
-      <button id="btn-phone-connect" type="button" class="qr-btn" title="Connect from iPhone">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 19h2M19 14v2"/></svg>
-        <span data-i18n="Phone Access (QR)">Phone Access (QR)</span>
-      </button>
-      <div class="device-actions" style="display:flex; align-items:center; gap:6px;">
-        <select id="device-select" aria-label="Managed device" style="min-height:36px; padding:6px 12px; font-weight:600; border-radius:10px;"></select>
-        <button class="device-add" id="device-add-toggle" type="button" title="Add another device" style="min-height:36px; width:36px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:10px; font-size:1.1rem; font-weight:700;">+</button>
-      </div>
+    <nav class="category-nav" role="tablist" aria-label="Sections">
+      <button type="button" class="category-tab active" id="tab-apps" data-tab="apps" role="tab" aria-controls="panel-apps" aria-selected="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg><span>Apps</span></button>
+      <button type="button" class="category-tab" id="tab-tools" data-tab="tools" role="tab" aria-controls="panel-tools" aria-selected="false" tabindex="-1"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg><span>Install</span></button>
+      <button type="button" class="category-tab" id="tab-settings" data-tab="settings" role="tab" aria-controls="panel-settings" aria-selected="false" tabindex="-1"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9"/><path d="M19 7h1"/><circle cx="16" cy="7" r="3"/><path d="M4 17h1"/><path d="M11 17h9"/><circle cx="8" cy="17" r="3"/></svg><span>Settings</span></button>
+      <button type="button" class="category-tab" id="tab-logs" data-tab="logs" role="tab" aria-controls="panel-logs" aria-selected="false" tabindex="-1"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Activity</span></button>
+    </nav>
+    <div class="appbar-tools">
+      <select id="device-select" aria-label="Managed device"></select>
+      <button class="icon-btn" id="device-add-toggle" type="button" title="Add another device" aria-label="Add another device"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>
+      <button class="icon-btn" id="btn-phone-connect" type="button" title="Open on your iPhone (QR code)" aria-label="Open on your iPhone (QR code)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 19h2M19 14v2"/></svg></button>
     </div>
-  </header>
+  </div>
+</header>
+<main>
+  <div class="wrap">
   <form class="device-create" id="device-create" hidden>
     <div class="grow">
       <label for="device-name">Device name</label>
@@ -955,7 +730,7 @@
   </form>
 
   <!-- Dedicated Global Apple 2FA Modal -->
-  <div id="tfa-modal" class="modal-overlay" hidden>
+  <div id="tfa-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Apple two-factor authentication" hidden>
     <div class="modal-box" style="max-width: 440px;">
       <div class="modal-hero" style="background: linear-gradient(135deg, #015864 0%, #017482 52%, #189894 100%);">
         <div>
@@ -987,7 +762,7 @@
     </div>
   </div>
 
-  <div id="qr-modal" class="modal-overlay" hidden>
+  <div id="qr-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Open on your iPhone" hidden>
     <div class="modal-box">
       <div class="modal-hero">
         <div>
@@ -997,7 +772,7 @@
           </h3>
           <p data-i18n="Scan with your iPhone Camera to open AltKeeper in Safari over your home Wi-Fi.">Control renewals &amp; install IPAs directly from your iPhone</p>
         </div>
-        <button type="button" id="qr-close" class="modal-close-btn" title="Close">✕</button>
+        <button type="button" id="qr-close" class="modal-close-btn" title="Close" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="qr-status-bar">
@@ -1022,7 +797,7 @@
     </div>
   </div>
 
-  <div id="discord-guide-modal" class="modal-overlay" hidden>
+  <div id="discord-guide-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="How to connect a Discord webhook" hidden>
     <div class="modal-box wide">
       <div class="modal-hero">
         <div>
@@ -1032,7 +807,7 @@
           </h3>
           <p>Receive instant alerts in your Discord server if auto-renewal fails</p>
         </div>
-        <button type="button" id="discord-guide-close" class="modal-close-btn" title="Close">✕</button>
+        <button type="button" id="discord-guide-close" class="modal-close-btn" title="Close" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="guide-step">
@@ -1059,7 +834,7 @@
     </div>
   </div>
 
-  <div id="tg-guide-modal" class="modal-overlay" hidden>
+  <div id="tg-guide-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="How to connect a Telegram bot" hidden>
     <div class="modal-box wide">
       <div class="modal-hero">
         <div>
@@ -1069,7 +844,7 @@
           </h3>
           <p>Get your Bot Token and Chat ID in under a minute</p>
         </div>
-        <button type="button" id="tg-guide-close" class="modal-close-btn" title="Close">✕</button>
+        <button type="button" id="tg-guide-close" class="modal-close-btn" title="Close" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <div class="guide-step">
@@ -1100,7 +875,7 @@
     </div>
   </div>
 
-  <div id="concept-modal" class="modal-overlay" hidden>
+  <div id="concept-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="concept-title" hidden>
     <div class="modal-box wide">
       <div class="modal-hero">
         <div>
@@ -1109,7 +884,7 @@
           </div>
           <h3 id="concept-title" style="margin: 4px 0 0;">Concept Explainer</h3>
         </div>
-        <button type="button" id="concept-close" class="modal-close-btn" title="Close">✕</button>
+        <button type="button" id="concept-close" class="modal-close-btn" title="Close" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
         <p id="concept-lead" style="font-size: .92rem; font-weight: 650; color: var(--text); line-height: 1.5; margin: 0 0 12px;"></p>
@@ -1122,92 +897,63 @@
     </div>
   </div>
 
-  <div id="pairing">
-    <div class="banner bad" id="no-pairing" hidden>
-      <span data-i18n="iPhone pairing is missing">iPhone pairing is missing</span> (<code>rp-pairing.plist</code>). <span data-i18n="Pair it over USB.">Pair it over USB.</span>
-      <button id="btn-pair-usb-banner" type="button" data-i18n="Pair device over USB">Pair device over USB</button>
-    </div>
+    <div class="banner bad" id="server-error" role="alert" hidden></div>
   </div>
-
-  <details class="story-card compact-story" aria-label="How Local Wi-Fi Auto-Renewal Works">
-    <summary class="story-head" style="cursor: pointer; user-select: none; margin-bottom: 0;">
-      <div class="story-title">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
-        <span>How Wi-Fi Auto-Renewal Works</span>
-        <span class="story-badge" style="font-size:0.68rem; padding:3px 9px; margin-left:6px;">Zero Cables</span>
-      </div>
-      <span class="muted" style="font-size: 0.78rem;">Show 4-step guide ▾</span>
-    </summary>
-    <div class="story-steps" style="margin-top: 14px;">
-      <div class="story-step">
-        <div class="story-step-top"><span class="story-step-num">1</span> Pair Once via USB</div>
-        <p>Plug iPhone into this PC once and click <strong>Pair over USB</strong>.</p>
-      </div>
-      <div class="story-step">
-        <div class="story-step-top"><span class="story-step-num">2</span> Sign In to Apple ID</div>
-        <p>Saving your Apple ID allows this PC to request fresh 7-day certificates.</p>
-      </div>
-      <div class="story-step">
-        <div class="story-step-top"><span class="story-step-num">3</span> Automatic Wi-Fi Sync</div>
-        <p>When on the same home Wi-Fi, AltKeeper silently renews expiring apps.</p>
-      </div>
-      <div class="story-step">
-        <div class="story-step-top"><span class="story-step-num">4</span> Phone Remote &amp; Alerts</div>
-        <p>Scan <strong>QR</strong> to trigger renewals, or connect Telegram/Discord.</p>
-      </div>
-    </div>
-  </details>
-
-  <nav class="category-nav" role="tablist" aria-label="Dashboard Categories">
-    <button type="button" class="category-tab" data-tab="all" role="tab" aria-selected="false">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-      <span>All Categories</span>
-    </button>
-    <button type="button" class="category-tab active" data-tab="apps" role="tab" aria-selected="true">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="3"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-      <span>Apps &amp; Profiles</span>
-      <span class="tab-badge" id="tab-apps-count">0</span>
-    </button>
-    <button type="button" class="category-tab" data-tab="tools" role="tab" aria-selected="false">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-      <span>Sideload &amp; JIT</span>
-    </button>
-    <button type="button" class="category-tab" data-tab="settings" role="tab" aria-selected="false">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      <span>Settings &amp; Alerts</span>
-    </button>
-    <button type="button" class="category-tab" data-tab="logs" role="tab" aria-selected="false">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-      <span>Activity &amp; Logs</span>
-    </button>
-  </nav>
 
   <div class="dashboard-categories" id="dashboard-categories" data-filter="apps">
 
     <!-- CATEGORY 1: APPS, RENEWALS & PROFILES -->
-    <div class="category-group" data-group="apps">
-      <div class="cat-header">
-        <div class="cat-header-left">
-          <span class="cat-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="3"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-          </span>
-          <div>
-            <h2 class="cat-title">Apps, Renewals &amp; Profiles</h2>
-            <p class="cat-sub">Check iPhone Wi-Fi connection, renew sideloaded apps, and clean up old provisioning profiles.</p>
-          </div>
+    <div class="category-group" data-group="apps" id="panel-apps" role="tabpanel" aria-labelledby="tab-apps">
+      <div id="pairing">
+      <div class="wrap" id="setup" hidden>
+        <div class="setup">
+          <h2>Set up your iPhone</h2>
+          <p>Four steps, then AltKeeper keeps your apps working over Wi-Fi.</p>
+          <ol>
+          <li id="setup-pair"><span class="setup-num" aria-hidden="true">1</span>
+            <div class="setup-body"><div class="setup-copy"><h3>Pair your iPhone<span class="setup-state"></span></h3><p>Connect it with a USB cable once, unlock it and tap Trust.</p></div><button class="primary" id="btn-pair-usb-setup" type="button">Pair over USB</button></div></li>
+          <li id="setup-account"><span class="setup-num" aria-hidden="true">2</span>
+            <div class="setup-body"><div class="setup-copy"><h3>Sign in with your Apple ID<span class="setup-state"></span></h3><p>Used to sign and renew your apps. Save the password so renewals can run by themselves.</p></div><button class="primary" type="button" data-go="settings" data-focus="apple-id">Sign in</button></div></li>
+          <li id="setup-install"><span class="setup-num" aria-hidden="true">3</span>
+            <div class="setup-body"><div class="setup-copy"><h3>Install your first app<span class="setup-state"></span></h3><p>Choose an IPA file or add a source.</p></div><button class="primary" type="button" data-go="tools" data-focus="ipa-file">Choose an app</button></div></li>
+          <li id="setup-auto"><span class="setup-num" aria-hidden="true">4</span>
+            <div class="setup-body"><div class="setup-copy"><h3>Turn on automatic renewal<span class="setup-state"></span></h3><p>AltKeeper renews apps before they expire.</p></div><button class="primary" type="button" data-go="settings" data-focus="auto-enable">Turn on</button></div></li>
+          </ol>
+          <div class="banner bad" id="setup-error" role="alert" hidden></div>
+          <div id="setup-job-slot"></div>
+          <div class="setup-foot"><span class="muted">Each step is ticked off when it is done.</span><button id="setup-skip" type="button">Skip setup</button></div>
         </div>
       </div>
+      </div>
 
+      <div id="apps-main">
+      <section class="hero" id="hero" aria-labelledby="hero-title">
+        <div class="wrap">
+          <div class="hero-main">
+            <div class="hero-text"><h2 id="hero-title">Loading…</h2><p id="hero-sub"></p></div>
+            <div class="hero-action">
+              <button id="btn-due" type="button" data-i18n="Renew expiring apps">Renew expiring apps</button>
+              <p id="renew-hint"></p>
+            </div>
+          </div>
+          <dl class="hero-facts">
+            <div><dt>iPhone</dt><dd><span class="dot" id="hero-dot"></span><span id="hero-phone">Checking…</span></dd></div>
+            <div><dt>Next automatic renewal</dt><dd><span id="hero-next">Off</span><button class="link" id="hero-auto-on" type="button" data-go="settings" data-focus="auto-enable" hidden>Turn on</button></dd></div>
+            <div><dt>Last renewal</dt><dd id="hero-last">None yet</dd></div>
+          </dl>
+        </div>
+      </section>
+      <div class="wrap">
+      <div class="banner bad" id="no-pairing" style="margin:0 0 18px" hidden>
+        <div class="row"><span class="grow"><span data-i18n="iPhone pairing is missing">iPhone pairing is missing</span> (<code>rp-pairing.plist</code>).</span>
+        <button id="btn-pair-usb-banner" type="button" data-i18n="Pair device over USB">Pair device over USB</button></div>
+      </div>
       <div class="cat-grid apps-layout">
         <div class="cat-stack">
           <section class="card">
             <div class="apps-toolbar">
-              <h2 data-i18n="Your apps" style="margin:0">Your apps <button type="button" class="concept-btn" data-concept="quotas" title="Explain Apple ID quotas and 7-day limits">!</button></h2>
+              <h2 data-i18n="Your apps" style="margin:0">Your apps <button type="button" class="concept-btn" data-concept="quotas" title="Explain Apple ID quotas and 7-day limits" aria-label="Explain Apple ID quotas and 7-day limits">?</button></h2>
               <div class="apps-toolbar-right">
-                <div class="quotas-row" id="quotas-row" hidden>
-                  <span class="quota-badge" id="quota-apps"></span>
-                  <span class="quota-badge" id="quota-appids"></span>
-                </div>
                 <div class="view-switcher" id="apps-view-switcher" role="group" aria-label="View mode">
                   <button type="button" class="view-btn" data-view="list" title="Detailed List View">☰ List</button>
                   <button type="button" class="view-btn" data-view="grid" title="Grid Cards View">⊞ Grid</button>
@@ -1218,11 +964,9 @@
             <p class="muted" id="apps-empty" hidden></p>
             <ul class="plain" id="apps"></ul>
             <div class="row action-row" style="margin-top:14px">
-              <button class="primary" id="btn-due" type="button" data-i18n="Renew expiring apps">Renew expiring apps</button>
               <button id="btn-all" type="button" data-i18n="Renew all now">Renew all now</button>
               <button id="btn-preview" type="button" data-i18n="Preview renewals">Preview renewals</button>
             </div>
-            <p class="muted" id="renew-hint" style="margin:8px 0 0"></p>
             <div class="nested" id="renew-preview" hidden></div>
             <div id="app-job-slot">
               <div id="job" hidden>
@@ -1236,11 +980,15 @@
 
         <div class="cat-stack">
           <section class="card" aria-live="polite">
-            <h2 data-i18n="iPhone">iPhone <button type="button" class="concept-btn" data-concept="pairing" title="Explain USB pairing and Wi-Fi sync">!</button></h2>
+            <h2 data-i18n="iPhone">iPhone <button type="button" class="concept-btn" data-concept="pairing" title="Explain USB pairing and Wi-Fi sync" aria-label="Explain USB pairing and Wi-Fi sync">?</button></h2>
             <div class="row">
               <span class="pill" id="phone-pill" data-i18n="Checking…">Checking…</span>
               <span class="muted grow" id="phone-addr"></span>
               <button id="btn-check" type="button" data-i18n="Check again">Check again</button>
+            </div>
+            <div class="quotas-row" style="margin-top:12px" id="quotas-row" hidden>
+              <span class="quota-badge" id="quota-apps"></span>
+              <span class="quota-badge" id="quota-appids"></span>
             </div>
             <div class="banner bad" id="phone-error" hidden></div>
             <div class="row action-row" style="margin-top:10px">
@@ -1263,9 +1011,15 @@
             </details>
           </section>
 
-          <section class="card" id="profiles-card">
+        </div>
+      </div>
+
+      <details class="card advanced" id="advanced-profiles">
+        <summary>Profiles and backups <span class="muted">Advanced: clean up old provisioning profiles or restore one</span></summary>
+        <div class="cat-grid">
+          <section id="profiles-card">
             <div class="row" style="justify-content:space-between; align-items:center;">
-              <h2 data-i18n="Provisioning profiles on iPhone" style="margin:0">Provisioning profiles on iPhone <button type="button" class="concept-btn" data-concept="profiles" title="Explain provisioning profiles and safe backups">!</button></h2>
+              <h2 data-i18n="Provisioning profiles on iPhone" style="margin:0; font-size:1.08rem">Provisioning profiles on iPhone <button type="button" class="concept-btn" data-concept="profiles" title="Explain provisioning profiles and safe backups" aria-label="Explain provisioning profiles and safe backups">?</button></h2>
               <button id="btn-bulk-delete" type="button" class="mini" style="color:var(--urgent); border-color:var(--urgent); width:auto; padding:6px 12px;" disabled>
                 <span data-i18n="Delete Selected">Delete Selected</span>&nbsp;(<span id="bulk-delete-count">0</span>)
               </button>
@@ -1281,9 +1035,9 @@
             <ul class="plain" id="profiles"></ul>
           </section>
 
-          <section class="card">
+          <section>
             <div class="row" style="justify-content:space-between; align-items:center;">
-              <h2 data-i18n="Saved profile backups" style="margin:0">Saved profile backups</h2>
+              <h2 data-i18n="Saved profile backups" style="margin:0; font-size:1.08rem">Saved profile backups</h2>
               <button id="btn-clear-backups" type="button" class="mini" style="color:var(--urgent); border-color:var(--urgent); width:auto; padding:6px 12px;" hidden data-i18n="Delete all backups">Delete all backups</button>
             </div>
             <p class="muted" data-i18n="Restore a backed-up profile by UUID. Restoring does not extend its original expiry date. The backup is retained.">Restore a backed-up profile by UUID. Restoring does not extend its original expiry date. The backup is retained.</p>
@@ -1291,30 +1045,28 @@
             <ul class="plain" id="backups"></ul>
           </section>
         </div>
+      </details>
+      </div>
       </div>
     </div>
 
     <!-- CATEGORY 2: SIDELOAD & JIT TOOLS -->
-    <div class="category-group" data-group="tools">
+    <div class="category-group" data-group="tools" id="panel-tools" role="tabpanel" aria-labelledby="tab-tools">
+      <div class="wrap">
       <div class="cat-header">
-        <div class="cat-header-left">
-          <span class="cat-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-          </span>
-          <div>
-            <h2 class="cat-title">Sideload IPA &amp; JIT Tools</h2>
-            <p class="cat-sub">Install new IPA files over Wi-Fi or enable Just-in-Time (JIT) hardware acceleration for running apps.</p>
-          </div>
-        </div>
+        <h2 class="cat-title">Install apps</h2>
+        <p class="cat-sub">Install an IPA or pick an app from a source. You can also enable JIT for a running app.</p>
       </div>
 
       <div class="cat-grid">
+        <div class="cat-stack">
         <section class="card">
-          <h2 data-i18n="Install an app from this PC">Install an app from this PC <button type="button" class="concept-btn" data-concept="extensions" title="Explain app extensions and custom bundle IDs">!</button></h2>
+          <h2 data-i18n="Install an app from this PC">Install an app from this PC <button type="button" class="concept-btn" data-concept="extensions" title="Explain app extensions and custom bundle IDs" aria-label="Explain app extensions and custom bundle IDs">?</button></h2>
           <p class="muted" data-i18n="Choose an IPA. AltKeeper signs it with the configured Apple ID and installs it over Wi-Fi. The Apple ID password must be saved on the server.">Choose an IPA. AltKeeper signs it with the configured Apple ID and installs it over Wi-Fi. The Apple ID password must be saved on the server.</p>
           <form id="install-form">
             <label for="ipa-file" data-i18n="IPA file">IPA file</label>
             <input id="ipa-file" type="file" accept=".ipa,application/octet-stream">
+            <details class="more" id="install-more"><summary>More options <span class="muted">Name, Bundle ID, JIT, memory, certificate</span></summary>
             <label for="install-display-name" data-i18n="New app name (optional)">New app name (optional)</label>
             <input id="install-display-name" type="text" maxlength="40" autocomplete="off" placeholder="e.g. YouTube Clone">
             <label for="install-bundle-id" data-i18n="New Bundle ID (optional)">New Bundle ID (optional)</label>
@@ -1334,7 +1086,8 @@
             </label>
             <p class="muted" data-i18n="Only use this if signing fails because your Apple ID already has a certificate (for example, from AltStore or SideStore). Revoking it may make those apps stop working until you refresh them.">Only use this if signing fails because your Apple ID already has a certificate (for example, from AltStore or SideStore). Revoking it may make those apps stop working until you refresh them.</p>
             <p class="muted" data-i18n="These settings are for new installations only. Existing apps and automatic renewal are never modified. A new Bundle ID allows a separate copy; the Apple team suffix is added automatically.">These settings are for new installations only. Existing apps and automatic renewal are never modified. A new Bundle ID allows a separate copy; the Apple team suffix is added automatically.</p>
-            <div class="row" style="margin-top:10px">
+            </details>
+            <div class="row" style="margin-top:14px">
               <button class="primary" id="btn-install" type="submit" data-i18n="Sign and install">Sign and install</button>
               <span class="muted" id="install-hint"></span>
             </div>
@@ -1359,34 +1112,7 @@
         </section>
 
         <section class="card">
-          <h2 data-i18n="Sources">Sources</h2>
-          <p class="muted" data-i18n="Add an AltStore source (a https:// JSON URL) to browse its apps and install them with one click. The server downloads the IPA, signs it with the configured Apple ID and installs it with all its extensions.">Add an AltStore source (a https:// JSON URL) to browse its apps and install them with one click. The server downloads the IPA, signs it with the configured Apple ID and installs it with all its extensions.</p>
-          <form id="source-add-form">
-            <label for="source-url" data-i18n="Source URL">Source URL</label>
-            <input id="source-url" type="url" inputmode="url" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="https://example.com/apps.json">
-            <div class="row" style="margin-top:10px">
-              <button class="primary" id="source-add" type="submit" data-i18n="Add source">Add source</button>
-              <button type="button" id="source-refresh" data-i18n="Refresh sources">Refresh sources</button>
-            </div>
-          </form>
-          <label for="source-filter" data-i18n="Search apps">Search apps</label>
-          <input id="source-filter" type="search" autocomplete="off" placeholder="Name or bundle ID">
-          <label class="check" for="source-enable-jit">
-            <input id="source-enable-jit" type="checkbox">
-            <span data-i18n="Enable JIT after installation (requires a mounted Developer Disk Image)">Enable JIT after installation (requires a mounted Developer Disk Image)</span>
-          </label>
-          <label class="check" for="source-memory-limit">
-            <input id="source-memory-limit" type="checkbox">
-            <span data-i18n="Enable Increased Memory Limit">Enable Increased Memory Limit</span>
-          </label>
-          <div class="banner bad" id="source-error" hidden></div>
-          <p class="muted" id="sources-empty" data-i18n="No sources added yet.">No sources added yet.</p>
-          <div id="source-list" aria-live="polite"></div>
-          <div id="sources-job-slot"></div>
-        </section>
-
-        <section class="card">
-          <h2 data-i18n="Just-in-time (JIT)">Just-in-time (JIT) <button type="button" class="concept-btn" data-concept="jit" title="Explain Just-in-time compilation">!</button></h2>
+          <h2 data-i18n="Just-in-time (JIT)">Just-in-time (JIT) <button type="button" class="concept-btn" data-concept="jit" title="Explain Just-in-time compilation" aria-label="Explain Just-in-time compilation">?</button></h2>
           <p class="muted" data-i18n="Enable JIT for an app that is already running on the iPhone. A compatible Developer Disk Image must be mounted and Developer Mode enabled.">
             Enable JIT for an app that is already running on the iPhone. A compatible Developer Disk Image must be mounted and Developer Mode enabled.
           </p>
@@ -1402,27 +1128,52 @@
           <div class="banner bad" id="jit-error" hidden></div>
           <div id="jit-job-slot"></div>
         </section>
+        </div>
+
+        <section class="card">
+          <h2 data-i18n="Sources">Sources</h2>
+          <p class="muted" data-i18n="Add an AltStore source (a https:// JSON URL) to browse its apps and install them with one click. The server downloads the IPA, signs it with the configured Apple ID and installs it with all its extensions.">Add an AltStore source (a https:// JSON URL) to browse its apps and install them with one click. The server downloads the IPA, signs it with the configured Apple ID and installs it with all its extensions.</p>
+          <form id="source-add-form">
+            <label for="source-url" data-i18n="Source URL">Source URL</label>
+            <input id="source-url" type="url" inputmode="url" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="https://example.com/apps.json">
+            <div class="row" style="margin-top:10px">
+              <button class="primary" id="source-add" type="submit" data-i18n="Add source">Add source</button>
+              <button type="button" id="source-refresh" data-i18n="Refresh sources">Refresh sources</button>
+            </div>
+          </form>
+          <label for="source-filter" data-i18n="Search apps">Search apps</label>
+          <input id="source-filter" type="search" autocomplete="off" placeholder="Name or bundle ID">
+          <details class="more"><summary>More options <span class="muted">JIT, memory</span></summary>
+          <label class="check" for="source-enable-jit">
+            <input id="source-enable-jit" type="checkbox">
+            <span data-i18n="Enable JIT after installation (requires a mounted Developer Disk Image)">Enable JIT after installation (requires a mounted Developer Disk Image)</span>
+          </label>
+          <label class="check" for="source-memory-limit">
+            <input id="source-memory-limit" type="checkbox">
+            <span data-i18n="Enable Increased Memory Limit">Enable Increased Memory Limit</span>
+          </label>
+          </details>
+          <div class="banner bad" id="source-error" hidden></div>
+          <p class="muted" id="sources-empty" data-i18n="No sources added yet.">No sources added yet.</p>
+          <div id="source-list" aria-live="polite"></div>
+          <div id="sources-job-slot"></div>
+        </section>
+      </div>
       </div>
     </div>
 
     <!-- CATEGORY 3: SETTINGS, AUTOMATION & ALERTS -->
-    <div class="category-group" data-group="settings">
+    <div class="category-group" data-group="settings" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+      <div class="wrap">
       <div class="cat-header">
-        <div class="cat-header-left">
-          <span class="cat-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </span>
-          <div>
-            <h2 class="cat-title">Account, Automation &amp; Alerts</h2>
-            <p class="cat-sub">Manage your Apple ID signing account, daily renewal schedule, Discord/Telegram notifications, and Anisette server.</p>
-          </div>
-        </div>
+        <h2 class="cat-title">Settings</h2>
+        <p class="cat-sub">Your Apple ID, automatic renewal, failure notifications and the Anisette server.</p>
       </div>
 
       <div class="cat-grid">
         <div class="cat-stack">
           <section class="card">
-            <h2>Apple ID <button type="button" class="concept-btn" data-concept="appleid" title="Explain Apple ID signing and security">!</button></h2>
+            <h2>Apple ID <button type="button" class="concept-btn" data-concept="appleid" title="Explain Apple ID signing and security" aria-label="Explain Apple ID signing and security">?</button></h2>
             <div id="account-info" hidden>
               <div class="row" style="gap: 8px;">
                 <span class="grow"><strong id="acc-id"></strong><br><span class="muted" id="acc-pw"></span></span>
@@ -1470,23 +1221,8 @@
             <div class="banner" id="login-msg" hidden></div>
           </section>
 
-                    <section class="card" id="card-autostart">
-            <h2>Start with Windows</h2>
-            <div class="switch-container">
-              <div class="switch-label">
-                <span class="switch-title">Launch silently in background tray on Windows startup</span>
-                <span class="switch-desc">Starts AltKeeper in the system tray when you log in to Windows, without opening the window.</span>
-              </div>
-              <label class="toggle-switch">
-                <input type="checkbox" id="autostart-toggle">
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-            <div class="banner bad" id="autostart-error" hidden style="margin-top:10px;"></div>
-          </section>
-
           <section class="card">
-            <h2 data-i18n="Automatic renewal">Automatic renewal <button type="button" class="concept-btn" data-concept="local-server" title="Explain how scheduled background renewal works">!</button></h2>
+            <h2 data-i18n="Automatic renewal">Automatic renewal <button type="button" class="concept-btn" data-concept="local-server" title="Explain how scheduled background renewal works" aria-label="Explain how scheduled background renewal works">?</button></h2>
             <p class="muted" data-i18n="Runs once daily while this server is online. Renews expiring installed apps. If installed-app lookup fails, it falls back to all saved-team profiles. Default is OFF.">Runs once daily while this server is online. Renews expiring installed apps. If installed-app lookup fails, it falls back to all saved-team profiles. Default is OFF.</p>
             <div class="row">
               <span class="pill" id="auto-pill" data-i18n="OFF">OFF</span>
@@ -1516,6 +1252,21 @@
               <button id="auto-disable" type="button" hidden data-i18n="Turn off">Turn off</button>
             </div>
             <div class="banner bad" id="auto-error" hidden></div>
+          </section>
+
+          <section class="card" id="card-autostart">
+            <h2>Start with Windows</h2>
+            <div class="switch-container">
+              <div class="switch-label">
+                <span class="switch-title">Launch silently in background tray on Windows startup</span>
+                <span class="switch-desc">Starts AltKeeper in the system tray when you log in to Windows, without opening the window.</span>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="autostart-toggle">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="banner bad" id="autostart-error" hidden style="margin-top:10px;"></div>
           </section>
         </div>
 
@@ -1573,7 +1324,7 @@
 
           <section class="card">
             <div id="anisette">
-              <h2 data-i18n="Anisette server">Anisette server <button type="button" class="concept-btn" data-concept="anisette" title="Explain Anisette authentication server">!</button></h2>
+              <h2 data-i18n="Anisette server">Anisette server <button type="button" class="concept-btn" data-concept="anisette" title="Explain Anisette authentication server" aria-label="Explain Anisette authentication server">?</button></h2>
               <div class="why-box"><strong>What is Anisette?</strong> Apple requires security tokens generated by a real Mac or iCloud setup before allowing sideload sign-ins. Keep the default server unless it goes offline.</div>
               <p class="muted" data-i18n="Choose the server used for Apple authentication and AltStore.">Choose the server used for Apple authentication and AltStore.</p>
               <div class="banner" id="anisette-locked" role="note" hidden>
@@ -1604,20 +1355,15 @@
           </section>
         </div>
       </div>
+      </div>
     </div>
 
     <!-- CATEGORY 4: ACTIVITY & LOGS -->
-    <div class="category-group" data-group="logs">
+    <div class="category-group" data-group="logs" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs">
+      <div class="wrap">
       <div class="cat-header">
-        <div class="cat-header-left">
-          <span class="cat-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-          </span>
-          <div>
-            <h2 class="cat-title">Activity &amp; Live Server Logs</h2>
-            <p class="cat-sub">Review past renewal attempts and inspect real-time server events.</p>
-          </div>
-        </div>
+        <h2 class="cat-title">Activity</h2>
+        <p class="cat-sub">Past renewals and the live server log.</p>
       </div>
 
       <div class="cat-grid">
@@ -1637,6 +1383,7 @@
           <pre class="log logs" id="logs-view"></pre>
           <div class="banner good" id="logs-message" role="status" aria-live="polite" hidden></div>
         </section>
+      </div>
       </div>
     </div>
 
@@ -1766,7 +1513,8 @@ function placeJob(job) {
   const panel = $("job");
   const slot = $(job.kind === "install" ? "install-job-slot"
     : job.kind === "source_install" ? "sources-job-slot"
-    : job.kind.startsWith("jit_") ? "jit-job-slot" : "app-job-slot");
+    : job.kind.startsWith("jit_") ? "jit-job-slot"
+    : job.kind === "pair_usb" && !$("setup").hidden ? "setup-job-slot" : "app-job-slot");
   if (panel.parentElement !== slot) slot.append(panel);
 }
 
@@ -1821,6 +1569,14 @@ function div(cls, ...kids) {
   return e;
 }
 
+function chevron() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+  for (const [k, v] of Object.entries({ width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  path.setAttribute("d", "M6 9l6 6 6-6");
+  svg.append(path);
+  return svg;
+}
 function show(id, on) { $(id).hidden = !on; }
 function banner(id, text, cls) {
   const e = $(id);
@@ -1829,8 +1585,106 @@ function banner(id, text, cls) {
   e.hidden = !text;
 }
 
+const utcDate = (ms, options) => new Date(ms).toLocaleString("en-GB", { timeZone: "UTC", ...options });
+
+// "Tomorrow, 06:00 UTC": the schedule is in UTC, so days are counted in UTC too.
+function whenText(at, now) {
+  const day = Math.floor(at / 86400) - Math.floor(now / 86400);
+  const name = day === 0 ? "Today" : day === 1 ? "Tomorrow" : utcDate(at * 1000, { day: "numeric", month: "short" });
+  return name + ", " + utcDate(at * 1000, { hour: "2-digit", minute: "2-digit" }) + " UTC";
+}
+
+// Headline of the Apps section: what expires next and whether it is taken care of.
+function heroStatus(s) {
+  const p = s.phone, auto = s.auto_renew || {};
+  const unreachable = "The iPhone is not reachable: unlock it and keep it on Wi-Fi.";
+  if (!s.account.present) {
+    return { title: "Sign in to see your apps", sub: "AltKeeper needs your Apple ID to renew them.", urgent: false };
+  }
+  if (!s.apps.length) {
+    if (p.reachable === true) return { title: "No apps yet", sub: "Install your first app from the Install section.", urgent: false };
+    if (p.reachable === false) return { title: "iPhone not reachable", sub: "Unlock it and keep it on Wi-Fi, then check again.", urgent: false };
+    return { title: "Checking your iPhone…", sub: "", urgent: false };
+  }
+  const days = Math.min(...s.apps.map(a => a.days));
+  const next = s.apps.filter(a => a.days === days);
+  const one = next.length === 1;
+  const who = one ? next[0].label : next.length + " apps";
+  const title = days < 0 ? who + (one ? " has expired" : " have expired")
+    : who + (one ? " expires " : " expire ") + (days === 0 ? "today" : "in " + days + (days === 1 ? " day" : " days"));
+  const it = one ? "it" : "them";
+  // Do not promise a renewal that would run after the app has already expired.
+  const expiry = Math.min(...next.map(a => Date.parse(a.expires) / 1000 || Infinity));
+  let sub;
+  if (p.reachable === false) sub = unreachable;
+  else if (days < 0) sub = "Renew " + it + " now to open " + it + " again.";
+  else if (!auto.enabled || !auto.next_run) sub = "Automatic renewal is off: renew " + it + " before then.";
+  else if (auto.next_run >= expiry) sub = "The next automatic renewal comes too late: renew " + it + " now.";
+  else if (days <= (auto.min_days || 3)) sub = "Automatic renewal will take care of " + it + ". Keep the iPhone on Wi-Fi.";
+  else sub = "Automatic renewal starts when " + (auto.min_days || 3) + (auto.min_days === 1 ? " day is" : " days are") + " left.";
+  return { title, sub, urgent: days <= 0 };
+}
+
+function setupSteps(s) {
+  return {
+    pair: !!s.pairing,
+    account: s.account.present && s.account.password_saved,
+    install: s.apps.length > 0,
+    auto: !!(s.auto_renew && s.auto_renew.enabled),
+  };
+}
+// Something essential is missing. Automatic renewal alone does not count: some people renew
+// from cron, and an unreachable iPhone says nothing about its apps.
+function setupNeeded(s) {
+  return !s.pairing || !s.account.present || (!s.apps.length && s.phone.reachable === true);
+}
+const setupSkipKey = () => "altkeeper-setup-skipped:" + selectedDeviceId;
+function setupSkipped() {
+  try { return localStorage.getItem(setupSkipKey()) === "1"; } catch (_) { return setupSkippedNow; }
+}
+let setupOpen = false, setupDevice = null, setupSkippedNow = false;
+
+function renderSetup(s) {
+  if (setupDevice !== selectedDeviceId) { setupDevice = selectedDeviceId; setupOpen = false; setupSkippedNow = false; }
+  const steps = setupSteps(s);
+  // Once open it stays until every step is done, so finishing one step does not make it vanish.
+  setupOpen = !setupSkipped() && (setupNeeded(s) || (setupOpen && !Object.values(steps).every(Boolean)));
+  show("setup", setupOpen);
+  show("apps-main", !setupOpen);
+  const current = Object.keys(steps).find(key => !steps[key]);
+  Object.keys(steps).forEach((key, i) => {
+    const item = $("setup-" + key);
+    item.className = steps[key] ? "done" : key === current ? "current" : "";
+    if (key === current) item.setAttribute("aria-current", "step"); else item.removeAttribute("aria-current");
+    item.querySelector(".setup-num").textContent = steps[key] ? "✓" : String(i + 1);
+    item.querySelector(".setup-state").textContent = steps[key] ? " · done" : "";
+  });
+  $("btn-pair-usb-setup").disabled = !!s.busy;
+}
+
+function renderHero(s) {
+  const hero = heroStatus(s), p = s.phone, auto = s.auto_renew || {};
+  $("hero-title").textContent = hero.title;
+  $("hero-sub").textContent = hero.sub;
+  $("hero").classList.toggle("urgent", hero.urgent);
+  $("hero-dot").className = "dot" + (p.reachable === true ? " ok" : p.reachable === false ? " bad" : "");
+  $("hero-phone").textContent = p.reachable === true ? "Reachable" : p.reachable === false ? "Not reachable"
+    : p.checking ? "Checking…" : "Not checked yet";
+  $("hero-next").textContent = auto.enabled && auto.next_run
+    ? (auto.retry_at ? "Retry: " : "") + whenText(auto.next_run, s.now) : "Off";
+  show("hero-auto-on", !auto.enabled);
+  const last = s.history[0];
+  $("hero-last").textContent = last ? (last.ok ? "Completed" : "Failed") + ", " + last.when.replace(/^(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d$/, "$1") : "None yet";
+}
+
+// Errors with no place of their own go next to what the user is looking at.
+function mainErrorId() { return $("setup").hidden ? "phone-error" : "setup-error"; }
+
 function render(s) {
   state = s;
+  banner("server-error", "");
+  renderSetup(s);
+  renderHero(s);
   if (s.device && s.device.id !== sourcesDevice) {
     sourcesDevice = s.device.id;
     sourcesData = [];
@@ -1944,22 +1798,18 @@ function render(s) {
     const pct = Math.max(4, Math.min(100, Math.round((Math.max(a.days, 0) / 7) * 100)));
     const bar = div("bar", span(""));
     bar.firstChild.style.width = pct + "%";
+    const when = span(days(a.days), "when");
+    when.append(span(" · " + (a.expires || "").slice(0, 10), "when-date"));
+    const icon = div("app-icon", document.createTextNode((a.label || "?").slice(0, 1).toUpperCase()));
+    icon.setAttribute("aria-hidden", "true");
     const details = div("item-info",
-      div("app-name", document.createTextNode(a.label)),
-      div("app-bundle-sub", document.createTextNode(cleanBundleId(a.bundle))),
-      div("muted", span(days(a.days), "when"),
-        document.createTextNode(" · " + (a.expires || "").slice(0, 10) +
-        " · " + profilesText(members.length))));
-    const last = (s.app_status || {})[a.bundle];
-    if (last) {
-      const date = new Date(last.at * 1000).toLocaleString("en-US", {timeZone:"UTC"});
-      details.append(div("muted app-last-renew", document.createTextNode(t("Last profile install: ") +
-        last.status + " · " + date + " UTC (" + last.renewed + "/" + last.total + ")")));
-    }
+      div("app-line", span(a.label, "app-name"),
+        when),
+      bar);
     const renewBtn = document.createElement("button");
     renewBtn.type = "button";
-    renewBtn.className = "mini";
-    renewBtn.textContent = t("Renew app");
+    renewBtn.textContent = t("Renew");
+    renewBtn.setAttribute("aria-label", "Renew " + a.label);
     renewBtn.disabled = !canRenew;
     renewBtn.onclick = () => {
       if (confirm("Renew " + a.label + " and all " + members.length + " profiles now?")) {
@@ -1967,24 +1817,25 @@ function render(s) {
       }
     };
     const expandBtn = document.createElement("button");
-    expandBtn.type = "button"; expandBtn.className = "mini";
-    expandBtn.textContent = expandedApps.has(a.bundle) ? t("Less ▲") : t("Details ▼");
+    expandBtn.type = "button"; expandBtn.className = "icon-btn";
+    expandBtn.setAttribute("aria-label", "Details of " + a.label);
+    expandBtn.setAttribute("aria-expanded", String(expandedApps.has(a.bundle)));
+    expandBtn.append(chevron());
     expandBtn.onclick = () => {
       if (expandedApps.has(a.bundle)) expandedApps.delete(a.bundle);
       else expandedApps.add(a.bundle);
       render(state);
     };
-    let headRow;
-    if (appsViewMode === "grid") {
-      headRow = div("item-head",
-        div("app-card-top", details),
-        div("app-card-actions", renewBtn, expandBtn));
-    } else {
-      headRow = div("item-head", details, renewBtn, expandBtn);
-    }
-    const item = li(a.level, headRow, bar);
+    const item = li(a.level, div("app-row", icon, details, div("app-actions", renewBtn, expandBtn)));
     if (expandedApps.has(a.bundle)) {
-      const nested = div("nested");
+      const nested = div("nested",
+        div("app-bundle-sub", document.createTextNode(cleanBundleId(a.bundle) + " · " + profilesText(members.length))));
+      const last = (s.app_status || {})[a.bundle];
+      if (last) {
+        const date = new Date(last.at * 1000).toLocaleString("en-US", {timeZone:"UTC"});
+        nested.append(div("muted", document.createTextNode(t("Last profile install: ") +
+          last.status + " · " + date + " UTC (" + last.renewed + "/" + last.total + ")")));
+      }
       members.forEach(m => nested.append(div("",
         div("app-name", document.createTextNode(m.label)),
         div("muted", document.createTextNode(days(m.days) + " · " + m.bundle)))));
@@ -1992,8 +1843,6 @@ function render(s) {
     }
     ul.append(item);
   });
-  const tabCountEl = $("tab-apps-count");
-  if (tabCountEl) tabCountEl.textContent = String((s.apps || []).length);
   const empty = $("apps-empty");
   if (!s.account.present) { empty.textContent = t("Sign in with your Apple ID to see your apps."); empty.hidden = false; }
   else if (p.reachable === false) { empty.textContent = t("Apps cannot be read while the iPhone is unreachable."); empty.hidden = false; }
@@ -2297,7 +2146,7 @@ async function refresh() {
              (!latest.pairing && latest.auto_pair?.enabled);
     }
   } catch (e) {
-    if (!refreshQueued) banner("phone-error", t("Cannot reach the server: ") + e.message, "bad");
+    if (!refreshQueued) banner("server-error", t("Cannot reach the server: ") + e.message, "bad");
   } finally {
     clearTimeout(timeout);
     refreshInFlight = false;
@@ -2308,7 +2157,7 @@ async function refresh() {
 }
 
 async function act(fn, errId) {
-  try { await fn(); } catch (e) { banner(errId || "phone-error", e.message, "bad"); }
+  try { await fn(); } catch (e) { banner(errId || mainErrorId(), e.message, "bad"); }
   refresh();
 }
 
@@ -2376,8 +2225,15 @@ $("phone-addresses-save").onclick = () => {
 
 function requestUsbPairing() {
   if (state?.pairing && !confirm(t("A pairing file already exists. Replace it with a new USB pairing?"))) return;
+  banner("setup-error", "");
   act(() => api("/api/pair-usb", {}));
 }
+$("btn-pair-usb-setup").onclick = requestUsbPairing;
+$("setup-skip").onclick = () => {
+  setupSkippedNow = true;
+  try { localStorage.setItem(setupSkipKey(), "1"); } catch (_) {}
+  if (state) render(state);
+};
 $("btn-pair-usb").onclick = requestUsbPairing;
 $("btn-pair-usb-banner").onclick = requestUsbPairing;
 $("btn-cancel-wait").onclick = () => act(() => api("/api/renew/cancel-wait", {}));
@@ -3191,7 +3047,7 @@ $("device-create").onsubmit = async (event) => {
     refresh();
     pollLogs();
   } catch (error) {
-    banner("phone-error", t("Cannot load device profiles: ") + error.message, "bad");
+    banner("server-error", t("Cannot load device profiles: ") + error.message, "bad");
   }
 })();
 document.addEventListener("visibilitychange", () => {
@@ -3201,10 +3057,6 @@ document.addEventListener("visibilitychange", () => {
     pollLogs();
   }
 });
-if (location.hash === "#logs") $("logs").scrollIntoView();
-if (location.hash === "#anisette") $("anisette").scrollIntoView();
-if (location.hash === "#pairing") $("pairing").scrollIntoView();
-
 // Concept Explainer System (!)
 const CONCEPTS = {
   "local-server": {
@@ -3288,27 +3140,76 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// Category Filtering System
+// Sections
+const SECTIONS = ["apps", "tools", "settings", "logs"];
 function setCategory(cat) {
-  const valid = ["all", "apps", "tools", "settings", "logs"].includes(cat) ? cat : "all";
+  const valid = SECTIONS.includes(cat) ? cat : "apps";
   document.querySelectorAll(".category-tab").forEach(tab => {
     const active = tab.dataset.tab === valid;
     tab.classList.toggle("active", active);
     tab.setAttribute("aria-selected", active ? "true" : "false");
+    tab.tabIndex = active ? 0 : -1;
   });
-  const container = $("dashboard-categories");
-  if (container) container.dataset.filter = valid;
+  $("dashboard-categories").dataset.filter = valid;
 }
-
+function openSection(cat) {
+  setCategory(cat);
+  window.scrollTo(0, 0);
+  // Forget the tray's #logs, #anisette or #pairing, so that choosing it again works.
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+}
 document.querySelectorAll(".category-tab").forEach(tab => {
-  tab.onclick = () => setCategory(tab.dataset.tab);
+  tab.onclick = () => openSection(tab.dataset.tab);
+  tab.onkeydown = (e) => {
+    const at = SECTIONS.indexOf(tab.dataset.tab), last = SECTIONS.length - 1;
+    const to = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at ? at - 1 : last, Home: 0, End: last }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    openSection(SECTIONS[to]);
+    $("tab-" + SECTIONS[to]).focus();
+  };
 });
+document.querySelectorAll("[data-go]").forEach(button => {
+  button.onclick = () => {
+    openSection(button.dataset.go);
+    // Signed in without a saved password: the sign-in form is where it can be saved.
+    if (button.dataset.focus === "apple-id" && state) { showForm = true; render(state); }
+    const field = $(button.dataset.focus);
+    field.scrollIntoView({ block: "center" });
+    field.focus();
+  };
+});
+// The tray opens the page at a section, also when the window is already there.
+function openHash() {
+  const target = { "#logs": "logs", "#anisette": "settings", "#pairing": "apps" }[location.hash];
+  setCategory(target || "apps");
+  if (target) $(location.hash.slice(1)).scrollIntoView();
+}
+window.addEventListener("hashchange", openHash);
+openHash();
 
-if (location.hash === "#logs") setCategory("logs");
-else if (location.hash === "#anisette") setCategory("settings");
-else setCategory("apps");
-
-
+// Dialogs: move the focus in, keep Tab inside, give the focus back on close.
+document.querySelectorAll(".modal-overlay").forEach(modal => {
+  let opener = null;
+  const fields = () => [...modal.querySelectorAll("button, input, a[href]")].filter(e => !e.disabled && e.offsetParent);
+  new MutationObserver(() => {
+    if (!modal.hidden) {
+      if (modal.contains(document.activeElement)) return;
+      opener = document.activeElement;
+      fields()[0]?.focus();
+    } else if (opener) {
+      opener.focus();
+      opener = null;
+    }
+  }).observe(modal, { attributes: true, attributeFilter: ["hidden"] });
+  modal.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const all = fields(), first = all[0], last = all[all.length - 1];
+    if (!first) return;
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+});
 
 const autoToggle = $("autostart-toggle");
 if (autoToggle) {
