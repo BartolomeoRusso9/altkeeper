@@ -1715,7 +1715,7 @@ let anisetteDraftDirty = false, anisetteSavePending = false, anisettePendingUrl 
 let selectedDeviceId = localStorage.getItem("altkeeper-device") || "default";
 let deviceDrafts = [];
 let renderedJitApps = null;
-let certExporting = false;
+let certExport = null;
 
 function deviceHeaders() {
   return { "X-AltKeeper-Device": selectedDeviceId };
@@ -2227,7 +2227,7 @@ function render(s) {
     $("acc-pw").textContent = s.account.password_saved ? t("Password saved for automatic renewals") : t("Password not saved");
     show("cert-export-hint", !s.account.password_saved);
     $("cert-export-toggle").disabled = !s.account.password_saved;
-    $("cert-export-submit").disabled = certExporting || !!s.busy;
+    $("cert-export-submit").disabled = !!certExport || !!s.busy;
   }
   show("login-form", (!s.account.present || showForm || working || phase === "failed") && !needs);
   $("btn-login").disabled = working || sending || (s.busy && !working);
@@ -2753,7 +2753,14 @@ $("btn-change").onclick = () => {
   $("apple-id").focus();
 };
 
+// Closing the form, also by switching device, drops an export in progress: no file is saved and
+// its result is not shown on another device's card.
 function closeCertExport() {
+  if (certExport) {
+    certExport.abort();
+    certExport = null;
+    banner("cert-export-result", "");
+  }
   $("cert-export-form").hidden = true;
   $("cert-export-password").value = "";
   $("cert-export-show").checked = false;
@@ -2771,10 +2778,10 @@ $("cert-export-show").onchange = () => {
 };
 $("cert-export-form").onsubmit = async (ev) => {
   ev.preventDefault();
-  if (certExporting) return;
+  if (certExport) return;
   const password = $("cert-export-password").value;
   if (!password) return banner("cert-export-result", "Enter a password for the .p12 file.", "bad");
-  certExporting = true;
+  const current = certExport = new AbortController();
   $("cert-export-submit").disabled = true;
   banner("cert-export-result", "Looking up the certificate with Apple…");
   // Apple may ask for a verification code meanwhile: polling shows its form.
@@ -2784,6 +2791,7 @@ $("cert-export-form").onsubmit = async (ev) => {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Requested-With": "altkeeper", ...deviceHeaders() },
       body: JSON.stringify({ password }),
+      signal: current.signal,
     });
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
@@ -2797,12 +2805,13 @@ $("cert-export-form").onsubmit = async (ev) => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    certExport = null;
     closeCertExport();
     banner("cert-export-result", "Certificate exported: " + link.download, "good");
   } catch (e) {
-    banner("cert-export-result", e.message, "bad");
+    if (certExport === current) banner("cert-export-result", e.message, "bad");
   } finally {
-    certExporting = false;
+    if (certExport === current) certExport = null;
   }
   refresh();
 };
@@ -3172,6 +3181,8 @@ $("device-create").onsubmit = async (event) => {
     selectedDeviceId = result.device.id;
     localStorage.setItem("altkeeper-device", selectedDeviceId);
     await api("/api/devices/select", {id:selectedDeviceId});
+    closeCertExport();
+    banner("cert-export-result", "");
     $("device-create").hidden = true;
     $("device-name").value = "";
     logSeq = 0;

@@ -35,7 +35,8 @@ same password.
 
 The export needs a saved Apple ID password and an app already installed with AltKeeper: it packages
 the existing identity and never creates or revokes certificates. Apple may ask for a verification
-code. If the certificate is later revoked or replaced, export it again.
+code. If the certificate is later replaced, export it again. If it was revoked or has expired,
+install an app with AltKeeper first to get a new one, then export.
 
 Anyone with the file and its password can sign apps as you. The dashboard has no HTTPS, so export
 from the computer running AltKeeper or over a trusted network.
