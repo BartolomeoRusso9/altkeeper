@@ -89,7 +89,6 @@ impl CertificateIdentity {
                     has_non_bmp_subject_chars,
                     cert_der_len,
                     key_der_len,
-                    password_char_len = password.chars().count(),
                     "Failed to write PKCS#12 archive"
                 );
 
@@ -151,6 +150,44 @@ impl CertificateIdentity {
             certificate: x509_cert,
             private_key: pr,
         })
+    }
+
+    /// Reads the private key already stored for this Apple ID. Never generates one.
+    pub fn stored_private_key(
+        apple_email: &str,
+        storage: &dyn SideloadingStorage,
+    ) -> Result<Option<RsaPrivateKey>, Report> {
+        storage
+            .retrieve_data(&Self::private_key_path(apple_email))?
+            .map(|key| Ok(RsaPrivateKey::from_pkcs8_der(&key)?))
+            .transpose()
+    }
+
+    /// Looks up the certificate registered with Apple for an existing private key. Read-only:
+    /// unlike `retrieve`, it never requests or revokes certificates.
+    pub async fn find_existing(
+        private_key: RsaPrivateKey,
+        machine_name: &str,
+        developer_session: &mut DeveloperSession,
+        team: &DeveloperTeam,
+    ) -> Result<Option<Self>, Report> {
+        let certs = developer_session.list_ios_certs(team).await?;
+        Self::from_certificates(private_key, machine_name, &certs)
+    }
+
+    /// Pairs a private key with the matching certificate in `certs`, if there is one.
+    pub fn from_certificates(
+        private_key: RsaPrivateKey,
+        machine_name: &str,
+        certs: &[DevelopmentCertificate],
+    ) -> Result<Option<Self>, Report> {
+        let matching = Self::matching_certificate(&private_key, machine_name, certs)?;
+        Ok(matching.map(|(cert, certificate)| Self {
+            machine_id: cert.machine_id.unwrap_or_default(),
+            machine_name: cert.machine_name.unwrap_or_default(),
+            certificate,
+            private_key,
+        }))
     }
 
     pub fn profile_to_certificate_chain(
@@ -222,24 +259,25 @@ impl CertificateIdentity {
         }
     }
 
+    fn private_key_path(apple_email: &str) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(apple_email.as_bytes());
+        format!("{}/key", hex::encode(hasher.finalize()))
+    }
+
     async fn retrieve_private_key(
         apple_email: &str,
         storage: &dyn SideloadingStorage,
     ) -> Result<RsaPrivateKey, Report> {
-        let mut hasher = Sha256::new();
-        hasher.update(apple_email.as_bytes());
-        let email_hash = hex::encode(hasher.finalize());
-
-        let private_key = storage.retrieve_data(&format!("{}/key", email_hash))?;
-        if let Some(priv_key) = private_key {
+        if let Some(private_key) = Self::stored_private_key(apple_email, storage)? {
             info!("Using existing private key from storage");
-            return Ok(RsaPrivateKey::from_pkcs8_der(&priv_key)?);
+            return Ok(private_key);
         }
 
         let mut rng = rand::thread_rng();
         let private_key = RsaPrivateKey::new(&mut rng, 2048)?;
         storage.store_data(
-            &format!("{}/key", email_hash),
+            &Self::private_key_path(apple_email),
             private_key.to_pkcs8_der()?.as_bytes(),
         )?;
 
@@ -252,21 +290,25 @@ impl CertificateIdentity {
         developer_session: &mut DeveloperSession,
         team: &DeveloperTeam,
     ) -> Result<Option<(DevelopmentCertificate, Certificate)>, Report> {
+        let certs = developer_session.list_ios_certs(team).await?;
+        Self::matching_certificate(private_key, machine_name, &certs)
+    }
+
+    fn matching_certificate(
+        private_key: &RsaPrivateKey,
+        machine_name: &str,
+        certs: &[DevelopmentCertificate],
+    ) -> Result<Option<(DevelopmentCertificate, Certificate)>, Report> {
         let public_key_der = private_key
             .to_public_key()
             .to_pkcs1_der()?
             .as_bytes()
             .to_vec();
-        for cert in developer_session
-            .list_ios_certs(team)
-            .await?
-            .iter()
-            .filter(|c| {
-                c.cert_content.is_some()
-                    && c.machine_name.as_deref().unwrap_or("") == machine_name
-                    && c.machine_id.is_some()
-            })
-        {
+        for cert in certs.iter().filter(|c| {
+            c.cert_content.is_some()
+                && c.machine_name.as_deref().unwrap_or("") == machine_name
+                && c.machine_id.is_some()
+        }) {
             let x509_cert =
                 Certificate::from_der(cert.cert_content.as_ref().ok_or_report()?.as_ref())?;
 

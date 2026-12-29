@@ -814,6 +814,7 @@ fn profile_router(app: Arc<App>) -> Router {
         .route("/api/login/code", post(login_code))
         .route("/api/login/resend", post(login_resend))
         .route("/api/logout", post(logout))
+        .route("/api/certificate/export", post(export_certificate))
         .with_state(app.clone())
 }
 
@@ -2614,6 +2615,80 @@ async fn login_resend(State(app): State<Arc<App>>) -> (StatusCode, Json<Value>) 
     }
 }
 
+#[derive(Deserialize)]
+struct ExportCertificateReq {
+    password: String,
+}
+
+/// Longest export password accepted, in characters.
+const MAX_P12_PASSWORD: usize = 128;
+
+/// `POST /api/certificate/export`: downloads the existing signing certificate and private key as
+/// a password-protected .p12. Neither the archive nor its password is written to disk or logs.
+async fn export_certificate(
+    State(app): State<Arc<App>>,
+    Json(req): Json<ExportCertificateReq>,
+) -> Response {
+    let password = req.password;
+    if password.is_empty() || password.chars().count() > MAX_P12_PASSWORD {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "Enter a password of 1 to 128 characters to protect the .p12 file.",
+        )
+        .into_response();
+    }
+    // PKCS#12 stores passwords as UCS-2, which has no room for emoji and the like.
+    if password.chars().any(|c| c as u32 > 0xFFFF) {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "The .p12 password cannot contain emoji or other special symbols.",
+        )
+        .into_response();
+    }
+    let Some(guard) = try_busy(&app) else {
+        return json_err(StatusCode::CONFLICT, BUSY_MSG).into_response();
+    };
+    *app.tfa.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    spawn_job(guard, move |app| async move {
+        let result = apple::export_signing_identity(&app.dir, &password, app.tfa.clone()).await;
+        let _ = tx.send(result);
+    });
+    match rx.await {
+        Ok(Ok(export)) => {
+            crate::log::line("[web] Signing certificate exported as .p12.");
+            // The team ID comes from Apple: keep only what is safe in a header and a file name.
+            let team: String = export
+                .team_id
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .collect();
+            (
+                [
+                    (header::CONTENT_TYPE, "application/x-pkcs12".to_string()),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"AltKeeper-{team}.p12\""),
+                    ),
+                ],
+                export.p12,
+            )
+                .into_response()
+        }
+        Ok(Err(apple::ExportError::NoIdentity(message))) => {
+            json_err(StatusCode::NOT_FOUND, message).into_response()
+        }
+        Ok(Err(apple::ExportError::Failed(error))) => {
+            json_err(StatusCode::BAD_GATEWAY, &short_error(&error)).into_response()
+        }
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal error: the export was interrupted.",
+        )
+        .into_response(),
+    }
+}
+
 /// `POST /api/logout`: turns automatic renewal off and removes the saved Apple ID account.
 /// Runs under the busy guard, so it cannot overlap a login, install or renewal.
 async fn logout(State(app): State<Arc<App>>) -> (StatusCode, Json<Value>) {
@@ -3867,6 +3942,35 @@ mod tests {
             pending_ipa: Mutex::new(None),
             renewal_wait: crate::renewal_wait::Control::default(),
         })
+    }
+
+    #[tokio::test]
+    async fn certificate_export_rejects_bad_passwords_and_a_missing_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = idle_test_app(dir.path());
+        let export = |password: &str| {
+            export_certificate(
+                State(app.clone()),
+                Json(ExportCertificateReq {
+                    password: password.into(),
+                }),
+            )
+        };
+        for bad in [String::new(), "a".repeat(129), "🔑".into()] {
+            assert_eq!(export(&bad).await.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // No stored key: a clear answer, without contacting Apple or creating anything.
+        std::fs::write(
+            dir.path().join("account.json"),
+            r#"{"apple_id":"nobody@export-test.invalid","password":"x"}"#,
+        )
+        .unwrap();
+        let response = export("secret").await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("no signing key"));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[tokio::test]

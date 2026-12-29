@@ -37,7 +37,8 @@ Treat these files and directories as secrets:
 
 - `rp-pairing.plist`: keys used to pair with the iPhone.
 - `account.json`: Apple ID and, if saved, its password in clear text.
-- `state/`: Anisette identity and AltServer state.
+- `state/`: Anisette identity, app signing private keys, and AltServer state.
+- Any `.p12` file exported from the dashboard: signing certificate and private key.
 - `notify.conf`: notification topic.
 - `profili-salvati/`: backups of removed provisioning profiles.
 

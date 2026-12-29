@@ -38,7 +38,8 @@ Considera segreti questi file e cartelle:
 
 - `rp-pairing.plist`: chiavi usate per associare l'iPhone.
 - `account.json`: Apple ID e, se salvata, password in chiaro.
-- `state/`: identità Anisette e stato AltServer.
+- `state/`: identità Anisette, chiavi private di firma e stato AltServer.
+- I file `.p12` esportati dalla pagina web: certificato di firma e chiave privata.
 - `notify.conf`: topic delle notifiche.
 - `profili-salvati/`: copie dei profili di provisioning rimossi.
 

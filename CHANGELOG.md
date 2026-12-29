@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Export signing certificate (.p12)** in the dashboard's Apple ID card (#47): downloads the
+  existing certificate and private key, protected by a password you choose, for tools such as
+  LiveContainer and SideInstaller. It never creates or revokes certificates.
+
 ## 0.6.1
 
 ### Fixed

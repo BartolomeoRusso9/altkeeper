@@ -26,6 +26,20 @@ Controlla account e profili installati:
 ./AltKeeper phone
 ```
 
+## Esporta il certificato di firma
+
+Strumenti come LiveContainer (modalità senza JIT) e SideInstaller hanno bisogno del certificato e
+della chiave privata con cui sono firmate le app. Nel riquadro **Apple ID** della pagina web scegli
+**Export signing certificate (.p12)**, inserisci una password per il file e scaricalo. Lo strumento
+che lo importa chiederà la stessa password.
+
+Servono la password dell'Apple ID salvata e un'app già installata con AltKeeper: l'esportazione usa
+l'identità esistente e non crea né revoca certificati. Apple potrebbe chiedere un codice di
+verifica. Se in seguito il certificato viene revocato o sostituito, esportalo di nuovo.
+
+Chi possiede il file e la sua password può firmare app a tuo nome. La pagina web non usa HTTPS:
+esporta dal computer su cui gira AltKeeper o da una rete fidata.
+
 ## Rinnova manualmente
 
 Prima simula il rinnovo:

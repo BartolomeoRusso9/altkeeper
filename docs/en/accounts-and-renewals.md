@@ -26,6 +26,20 @@ Check the account and installed profiles:
 ./AltKeeper phone
 ```
 
+## Export the signing certificate
+
+Tools such as LiveContainer (JIT-less mode) and SideInstaller need the certificate and private key
+that signed your apps. In the dashboard's **Apple ID** card choose **Export signing certificate
+(.p12)**, enter a password for the file, and download it. The tool that imports it asks for the
+same password.
+
+The export needs a saved Apple ID password and an app already installed with AltKeeper: it packages
+the existing identity and never creates or revokes certificates. Apple may ask for a verification
+code. If the certificate is later revoked or replaced, export it again.
+
+Anyone with the file and its password can sign apps as you. The dashboard has no HTTPS, so export
+from the computer running AltKeeper or over a trusted network.
+
 ## Renew manually
 
 Start with a dry run:

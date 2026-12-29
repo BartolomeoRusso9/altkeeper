@@ -1429,6 +1429,21 @@
                 <button id="btn-change" type="button" data-i18n="Change account">Change account</button>
                 <button id="btn-logout" type="button" class="danger" data-i18n="Sign out">Sign out</button>
               </div>
+              <div style="margin-top: 14px;">
+                <button id="cert-export-toggle" type="button" data-i18n="Export signing certificate (.p12)">Export signing certificate (.p12)</button>
+                <p class="muted" id="cert-export-hint" hidden>Save the Apple ID password on the server to export the certificate.</p>
+                <form id="cert-export-form" autocomplete="off" hidden>
+                  <p class="muted">Downloads AltKeeper's existing certificate and private key, for tools such as LiveContainer or SideInstaller. Nothing is created or revoked. Anyone with this file and its password can sign apps as you: keep it private.</p>
+                  <label for="cert-export-password">Password for the .p12 file</label>
+                  <input id="cert-export-password" type="password" maxlength="128" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+                  <label class="check"><input type="checkbox" id="cert-export-show"> <span>Show password</span></label>
+                  <div class="row action-row" style="margin-top:10px">
+                    <button class="primary" id="cert-export-submit" type="submit">Download</button>
+                    <button id="cert-export-cancel" type="button">Cancel</button>
+                  </div>
+                </form>
+                <div class="banner" id="cert-export-result" role="status" aria-live="polite" hidden></div>
+              </div>
             </div>
             <form id="login-form" autocomplete="off" hidden>
               <label for="apple-id" data-i18n="Apple ID (email)">Apple ID (email)</label>
@@ -1700,6 +1715,7 @@ let anisetteDraftDirty = false, anisetteSavePending = false, anisettePendingUrl 
 let selectedDeviceId = localStorage.getItem("altkeeper-device") || "default";
 let deviceDrafts = [];
 let renderedJitApps = null;
+let certExporting = false;
 
 function deviceHeaders() {
   return { "X-AltKeeper-Device": selectedDeviceId };
@@ -2209,6 +2225,9 @@ function render(s) {
   if (s.account.present) {
     $("acc-id").textContent = s.account.apple_id || "";
     $("acc-pw").textContent = s.account.password_saved ? t("Password saved for automatic renewals") : t("Password not saved");
+    show("cert-export-hint", !s.account.password_saved);
+    $("cert-export-toggle").disabled = !s.account.password_saved;
+    $("cert-export-submit").disabled = certExporting || !!s.busy;
   }
   show("login-form", (!s.account.present || showForm || working || phase === "failed") && !needs);
   $("btn-login").disabled = working || sending || (s.busy && !working);
@@ -2734,6 +2753,60 @@ $("btn-change").onclick = () => {
   $("apple-id").focus();
 };
 
+function closeCertExport() {
+  $("cert-export-form").hidden = true;
+  $("cert-export-password").value = "";
+  $("cert-export-show").checked = false;
+  $("cert-export-password").type = "password";
+}
+$("cert-export-toggle").onclick = () => {
+  banner("cert-export-result", "");
+  if (!$("cert-export-form").hidden) return closeCertExport();
+  $("cert-export-form").hidden = false;
+  $("cert-export-password").focus();
+};
+$("cert-export-cancel").onclick = closeCertExport;
+$("cert-export-show").onchange = () => {
+  $("cert-export-password").type = $("cert-export-show").checked ? "text" : "password";
+};
+$("cert-export-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (certExporting) return;
+  const password = $("cert-export-password").value;
+  if (!password) return banner("cert-export-result", "Enter a password for the .p12 file.", "bad");
+  certExporting = true;
+  $("cert-export-submit").disabled = true;
+  banner("cert-export-result", "Looking up the certificate with Apple…");
+  // Apple may ask for a verification code meanwhile: polling shows its form.
+  setTimeout(refresh, 500);
+  try {
+    const r = await fetch("/api/certificate/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "altkeeper", ...deviceHeaders() },
+      body: JSON.stringify({ password }),
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.error || ("Error " + r.status));
+    }
+    const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await r.blob());
+    link.download = name ? name[1] : "AltKeeper.p12";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    closeCertExport();
+    banner("cert-export-result", "Certificate exported: " + link.download, "good");
+  } catch (e) {
+    banner("cert-export-result", e.message, "bad");
+  } finally {
+    certExporting = false;
+  }
+  refresh();
+};
+
 let logoutSending = false;
 $("btn-logout").onclick = async () => {
   if (logoutSending) return;
@@ -3068,6 +3141,8 @@ $("device-select").onchange = async () => {
     autoDraftDirty = false;
     autoSavePending = false;
     showForm = false;
+    closeCertExport();
+    banner("cert-export-result", "");
     logSeq = 0;
     $("logs-view").textContent = "";
     refresh();

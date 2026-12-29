@@ -84,6 +84,7 @@ dependencies = [
  "hex",
  "idevice",
  "isideload",
+ "isideload-p12-keystore",
  "mdns-sd",
  "omnisette",
  "plist",
