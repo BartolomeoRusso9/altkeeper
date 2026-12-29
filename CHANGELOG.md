@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 ### Added
 - **Export signing certificate (.p12)** in the dashboard's Apple ID card (#47): downloads the
