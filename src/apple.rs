@@ -19,7 +19,9 @@ use isideload::{
         devices::DevicesApi,
         teams::{DeveloperTeam, TeamsApi},
     },
-    sideload::{builder::MaxCertsBehavior, SideloaderBuilder},
+    sideload::{
+        builder::MaxCertsBehavior, cert_identity::CertificateIdentity, SideloaderBuilder,
+    },
     util::{callbacks::MaxCertsCallbackBox, fs_storage::FsStorage},
 };
 use serde::{Deserialize, Serialize};
@@ -28,6 +30,8 @@ use crate::phone::dbg;
 
 const ACCOUNT_FILE: &str = "account.json";
 const STATE_DIR: &str = "state";
+/// Machine name of the certificates AltKeeper requests: signing and export must agree on it.
+const SIGNING_MACHINE_NAME: &str = "AltKeeper";
 
 /// Se `true` la callback 2FA chiede il codice sul terminale, altrimenti fallisce
 /// (un servizio non presidiato non può inserire codici).
@@ -538,10 +542,12 @@ mod tests {
         anisette_choice, anisette_url, app_id_action, ANISETTE_URL_FILE, is_max_certs_error, iso8601_utc,
         max_certs_behavior, needs_reprovision, parse_2fa_input, retire_outdated_client_identity, save_anisette_choice,
         AppIdAction, ANISETTE_CLIENT_FILE,
-        DEFAULT_ANISETTE_URL, ISIDELOAD_ANISETTE_URL, STATE_DIR,
+        DEFAULT_ANISETTE_URL, ISIDELOAD_ANISETTE_URL, SIGNING_MACHINE_NAME, STATE_DIR,
+        CertificateIdentity, FsStorage,
     };
     use isideload::{
-        auth::apple_account::TwoFactorCallbackResponse, dev::app_ids::AppId,
+        auth::apple_account::TwoFactorCallbackResponse,
+        dev::{app_ids::AppId, certificates::DevelopmentCertificate},
         sideload::builder::MaxCertsBehavior,
     };
 
@@ -574,6 +580,83 @@ mod tests {
         let new_key = sideload_dir.join(&new_hash).join("key");
         assert!(new_key.exists());
         assert_eq!(std::fs::read(new_key).unwrap(), b"mock-rsa-private-key");
+    }
+
+    fn test_certificate(machine_name: &str, content: &[u8]) -> DevelopmentCertificate {
+        DevelopmentCertificate {
+            name: None,
+            certificate_id: None,
+            serial_number: None,
+            machine_id: Some("MACHINE".into()),
+            machine_name: Some(machine_name.into()),
+            cert_content: Some(plist::Data::new(content.to_vec())),
+            certificate_platform: None,
+            certificate_type: None,
+            status: None,
+            status_code: None,
+            expiration_date: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn exports_only_the_certificate_matching_the_stored_key() {
+        use sha2::{Digest, Sha256};
+        // Throwaway self-signed identities generated for this test.
+        let key = include_bytes!("../tests/fixtures/signing-key.der");
+        let cert = include_bytes!("../tests/fixtures/signing-cert.der");
+        let other_cert = include_bytes!("../tests/fixtures/other-cert.der");
+
+        let dir = tempfile::tempdir().unwrap();
+        let storage = FsStorage::new(dir.path().to_path_buf());
+        let email = "user@example.com";
+        assert!(CertificateIdentity::stored_private_key(email, &storage)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            0,
+            "looking for a key must not create one"
+        );
+
+        let key_dir = dir.path().join(hex::encode(Sha256::digest(email)));
+        std::fs::create_dir_all(&key_dir).unwrap();
+        std::fs::write(key_dir.join("key"), key).unwrap();
+        let stored = || {
+            CertificateIdentity::stored_private_key(email, &storage)
+                .unwrap()
+                .unwrap()
+        };
+
+        let foreign = [
+            test_certificate(SIGNING_MACHINE_NAME, other_cert),
+            test_certificate("AltStore", cert),
+        ];
+        assert!(
+            CertificateIdentity::from_certificates(stored(), SIGNING_MACHINE_NAME, &foreign)
+                .unwrap()
+                .is_none()
+        );
+
+        let certs = [
+            test_certificate(SIGNING_MACHINE_NAME, other_cert),
+            test_certificate(SIGNING_MACHINE_NAME, cert),
+        ];
+        let p12 = CertificateIdentity::from_certificates(stored(), SIGNING_MACHINE_NAME, &certs)
+            .unwrap()
+            .unwrap()
+            .as_p12("pàss word")
+            .await
+            .unwrap();
+
+        let open = |password| {
+            p12_keystore::KeyStore::from_pkcs12(&p12, password, Default::default())
+        };
+        assert!(open("wrong").is_err());
+        let store = open("pàss word").unwrap();
+        let (_, chain) = store.private_key_chain().unwrap();
+        assert_eq!(chain.key().as_der(), key);
+        assert_eq!(chain.certs().len(), 1);
+        assert_eq!(chain.certs()[0].as_der(), cert);
     }
 
     #[test]
@@ -1135,6 +1218,64 @@ fn is_max_certs_error(detail: &str) -> bool {
     detail.contains("7460") || detail.contains("Maximum number of certificates")
 }
 
+/// Where the signing keys live. It is relative to the main data directory (the working
+/// directory), also for added device profiles: keys are per Apple ID, not per device.
+fn signing_storage_path() -> PathBuf {
+    Path::new(STATE_DIR).join("sideload")
+}
+
+#[derive(Debug)]
+pub enum ExportError {
+    /// There is nothing to export: no stored key, or no Apple certificate for it.
+    NoIdentity(&'static str),
+    Failed(String),
+}
+
+impl From<String> for ExportError {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+pub struct SigningExport {
+    pub p12: Vec<u8>,
+    pub team_id: String,
+}
+
+/// Packages the existing signing certificate and private key as a password-protected PKCS#12
+/// archive. Read-only: it never creates keys, nor requests or revokes certificates.
+pub async fn export_signing_identity(
+    dir: &Path,
+    password: &str,
+    chan: Arc<TfaChannel>,
+) -> Result<SigningExport, ExportError> {
+    let account = load_account(dir)?;
+    // Look for the key first: without it there is no reason to sign in to Apple.
+    let storage = FsStorage::new(signing_storage_path());
+    let key = CertificateIdentity::stored_private_key(&account.apple_id, &storage)
+        .map_err(|e| format!("Cannot read the stored signing key: {e}"))?
+        .ok_or(ExportError::NoIdentity(
+            "There is no signing key for this Apple ID yet. Install an app with AltKeeper first, then export.",
+        ))?;
+    let mut session = open_session_web(dir, &account.apple_id, &account.password, chan).await?;
+    let team = pick_team(&mut session, account.team_id.as_deref(), false).await?;
+    let identity =
+        CertificateIdentity::find_existing(key, SIGNING_MACHINE_NAME, &mut session, &team)
+            .await
+            .map_err(|e| format!("Cannot look up the signing certificate: {e}"))?
+            .ok_or(ExportError::NoIdentity(
+                "Apple has no active certificate matching AltKeeper's signing key: it may have expired or been revoked. Install an app with AltKeeper to get a new one, then export.",
+            ))?;
+    let p12 = identity
+        .as_p12(password)
+        .await
+        .map_err(|e| format!("Cannot create the .p12 file: {e}"))?;
+    Ok(SigningExport {
+        p12,
+        team_id: team.team_id,
+    })
+}
+
 /// Opzioni di firma scelte per una nuova installazione.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SignOptions {
@@ -1165,7 +1306,7 @@ pub async fn sign_ipa(
         ))?
         .to_string_lossy();
     let cleanup_dir = std::env::temp_dir().join(format!("{filename}_extracted"));
-    let storage_path = Path::new(STATE_DIR).join("sideload");
+    let storage_path = signing_storage_path();
     std::fs::create_dir_all(&storage_path).map_err(dbg)?;
     crate::fsperm::restrict_dir(&storage_path).map_err(dbg)?;
 
@@ -1185,7 +1326,7 @@ pub async fn sign_ipa(
     };
     let mut sideloader = SideloaderBuilder::new(sess, account.apple_id.clone())
         .storage(Box::new(FsStorage::new(storage_path)))
-        .machine_name("AltKeeper".into())
+        .machine_name(SIGNING_MACHINE_NAME.into())
         .max_certs_behavior(max_certs_behavior(revoke_cert_setting.as_deref()))
         .build();
     let signed = sideloader

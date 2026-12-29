@@ -44,6 +44,8 @@ futures-util = "0.3"
 url = "2.5.8"
 
 [dev-dependencies]
+# Rilegge nei test il .p12 esportato.
+p12-keystore = { version = "0.3.0-rc4", package = "isideload-p12-keystore" }
 tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(windows)'.build-dependencies]
@@ -69,10 +71,11 @@ tauri-winrt-notification = "0.8"
 winreg = "0.56"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
-# La copia in vendor/ è isideload 0.4.6 (upstream 8ca39b62) con tre modifiche locali:
+# La copia in vendor/ è isideload 0.4.6 (upstream 8ca39b62) con quattro modifiche locali:
 # gli accessor di AnisetteData usati dal ponte AltStore, il logging ALTKEEPER_DEBUG /
-# le impostazioni di trasporto HTTP/1.1 portate dalla vecchia copia 0.3.17, e l'identità del
-# client presentata ad Apple (costanti CLIENT_* in auth/grandslam.rs), presa dalla 1.0.2.
+# le impostazioni di trasporto HTTP/1.1 portate dalla vecchia copia 0.3.17, l'identità del
+# client presentata ad Apple (costanti CLIENT_* in auth/grandslam.rs), presa dalla 1.0.2, e la
+# ricerca in sola lettura dell'identità di firma (find_existing in sideload/cert_identity.rs).
 [patch.crates-io]
 isideload = { path = "vendor/isideload" }
 

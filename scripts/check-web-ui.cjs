@@ -38,6 +38,7 @@ for (const snippet of [
   '"/api/renew/cancel-wait"',
   '"/api/anisette"',
   '"/api/anisette/test"',
+  '"/api/certificate/export"',
   'document.hidden',
   'document.execCommand("copy")',
   'white-space: pre-wrap; overflow-wrap: anywhere;',
@@ -72,7 +73,7 @@ for (const id of [
   "phone-addresses-save", "btn-pair-usb", "anisette-save",
   "anisette-clear", "anisette-test", "auto-pair-enabled",
   "btn-install", "btn-login", "btn-code", "jit-refresh", "jit-enable", "jit-job-slot",
-  "install-enable-jit",
+  "install-enable-jit", "cert-export-toggle", "cert-export-password", "cert-export-submit",
 ]) {
   assert(html.includes('id="' + id + '"'), "Missing control: " + id);
 }
