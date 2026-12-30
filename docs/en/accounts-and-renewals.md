@@ -73,6 +73,10 @@ registers a missing App ID before downloading its profile, consuming the free ac
 10 App IDs per 7 days. If no quota remains, renewal fails explicitly instead of skipping the app;
 dry runs never register.
 
+Renewal also restores App Groups and the increased memory limit on an App ID when the new profile
+lacks what earlier profiles or the installed app had. If that fails, the new profile is not
+installed and the renewal is reported as incomplete.
+
 ## Schedule renewals
 
 Choose one scheduler:

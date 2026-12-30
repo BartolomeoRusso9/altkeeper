@@ -1,5 +1,7 @@
 //! Lettura dei profili di provisioning (.mobileprovision) presenti sul telefono.
 
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
 use std::fs;
 use std::io::{self, Cursor};
 use std::path::Path;
@@ -14,6 +16,101 @@ pub struct PhoneProfile {
     /// Bundle ID senza il prefisso del team (es. `com.spotify.client.ABCDE12345`).
     pub bundle_id: Option<String>,
     pub expires: Option<plist::Date>,
+    pub entitlements: RequiredEntitlements,
+}
+
+const APP_GROUPS_KEY: &str = "com.apple.security.application-groups";
+const MEMORY_LIMIT_KEY: &str = "com.apple.developer.kernel.increased-memory-limit";
+
+/// Entitlements that depend on App ID capabilities: a renewed profile must keep them.
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct RequiredEntitlements {
+    pub app_groups: BTreeSet<String>,
+    pub increased_memory_limit: bool,
+}
+
+impl RequiredEntitlements {
+    pub fn from_plist(entitlements: &plist::Dictionary) -> Self {
+        Self {
+            app_groups: entitlements
+                .get(APP_GROUPS_KEY)
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_string())
+                .map(str::to_string)
+                .collect(),
+            increased_memory_limit: entitlements
+                .get(MEMORY_LIMIT_KEY)
+                .and_then(|v| v.as_boolean())
+                == Some(true),
+        }
+    }
+
+    pub fn merge(&mut self, other: &Self) {
+        self.app_groups.extend(other.app_groups.iter().cloned());
+        self.increased_memory_limit |= other.increased_memory_limit;
+    }
+
+    /// What is required here but `have` lacks.
+    pub fn missing_from(&self, have: &Self) -> Self {
+        Self {
+            app_groups: self.app_groups.difference(&have.app_groups).cloned().collect(),
+            increased_memory_limit: self.increased_memory_limit && !have.increased_memory_limit,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.app_groups.is_empty() && !self.increased_memory_limit
+    }
+}
+
+impl fmt::Display for RequiredEntitlements {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        if !self.app_groups.is_empty() {
+            let groups: Vec<&str> = self.app_groups.iter().map(String::as_str).collect();
+            parts.push(format!("{APP_GROUPS_KEY} ({})", groups.join(", ")));
+        }
+        if self.increased_memory_limit {
+            parts.push(MEMORY_LIMIT_KEY.to_string());
+        }
+        f.write_str(&parts.join(", "))
+    }
+}
+
+/// Union of the evidence for the whole app/extension family of `bundle` (the installer gives
+/// host and extensions the same group): every phone profile, including older ones, and the
+/// installed host app. `profiles` must all belong to `team`.
+pub fn required_entitlements(
+    bundle: &str,
+    profiles: &[&PhoneProfile],
+    installed: Option<&HashMap<String, plist::Value>>,
+    team: &str,
+) -> RequiredEntitlements {
+    let bundles: Vec<&str> = profiles.iter().filter_map(|p| p.bundle_id.as_deref()).collect();
+    let root = group_root(bundle, &bundles, team);
+    let mut required = RequiredEntitlements::default();
+    for p in profiles {
+        if let Some(other) = p.bundle_id.as_deref() {
+            if group_root(other, &bundles, team) == root {
+                required.merge(&p.entitlements);
+            }
+        }
+    }
+    if let Some(apps) = installed {
+        for id in [root, profile_app_id(root, team)] {
+            let entitlements = apps
+                .get(id)
+                .and_then(|app| app.as_dictionary())
+                .and_then(|app| app.get("Entitlements"))
+                .and_then(|v| v.as_dictionary());
+            if let Some(e) = entitlements {
+                required.merge(&RequiredEntitlements::from_plist(e));
+            }
+        }
+    }
+    required
 }
 
 impl PhoneProfile {
@@ -172,6 +269,11 @@ pub fn parse(raw: &[u8]) -> Option<PhoneProfile> {
         team_id,
         bundle_id,
         expires: d.get("ExpirationDate").and_then(|v| v.as_date()),
+        entitlements: d
+            .get("Entitlements")
+            .and_then(|v| v.as_dictionary())
+            .map(RequiredEntitlements::from_plist)
+            .unwrap_or_default(),
     })
 }
 
@@ -267,6 +369,7 @@ mod tests {
             expires: Some(plist::Date::from(
                 SystemTime::now() + Duration::from_secs(days * 86_400),
             )),
+            entitlements: Default::default(),
         }
     }
 
@@ -529,5 +632,93 @@ mod tests {
     fn legacy_rule_needs_a_team_marker() {
         let bundles = ["com.example.App", "com.example.App.Widget"];
         assert_eq!(group_root(bundles[1], &bundles, "Y86XTM47HS"), bundles[1]);
+    }
+
+    fn entitlements(groups: &[&str], memory: bool) -> RequiredEntitlements {
+        RequiredEntitlements {
+            app_groups: groups.iter().map(|g| g.to_string()).collect(),
+            increased_memory_limit: memory,
+        }
+    }
+
+    fn entitlements_plist(groups: &[&str], memory: bool) -> plist::Dictionary {
+        let mut e = plist::Dictionary::new();
+        e.insert(
+            APP_GROUPS_KEY.into(),
+            plist::Value::Array(groups.iter().map(|g| plist::Value::from(*g)).collect()),
+        );
+        e.insert(MEMORY_LIMIT_KEY.into(), plist::Value::Boolean(memory));
+        e
+    }
+
+    #[test]
+    fn parse_reads_capability_entitlements() {
+        let mut d = plist::Dictionary::new();
+        d.insert("UUID".into(), "u".into());
+        d.insert(
+            "Entitlements".into(),
+            plist::Value::Dictionary(entitlements_plist(&["group.a", "group.b"], true)),
+        );
+        let mut raw = Vec::new();
+        plist::to_writer_xml(&mut raw, &plist::Value::Dictionary(d)).unwrap();
+        assert_eq!(
+            parse(&raw).unwrap().entitlements,
+            entitlements(&["group.a", "group.b"], true)
+        );
+
+        let mut wrong = plist::Dictionary::new();
+        wrong.insert(APP_GROUPS_KEY.into(), "group.a".into());
+        wrong.insert(MEMORY_LIMIT_KEY.into(), "true".into());
+        assert!(RequiredEntitlements::from_plist(&wrong).is_empty());
+    }
+
+    #[test]
+    fn missing_entitlements() {
+        let required = entitlements(&["group.a", "group.b"], true);
+        assert_eq!(
+            required.missing_from(&entitlements(&["group.a"], false)),
+            entitlements(&["group.b"], true)
+        );
+        assert!(required.missing_from(&required).is_empty());
+        assert!(entitlements(&[], false).missing_from(&required).is_empty());
+    }
+
+    #[test]
+    fn older_profiles_and_the_host_cover_the_whole_family() {
+        let host = "com.a.TEAM";
+        let ext = "com.a.TEAM.OTHERTEAM1.Widget.TEAM";
+        let mut old = profile("old", Some(host), 1);
+        old.entitlements = entitlements(&["group.a"], true);
+        let mut unrelated = profile("b", Some("com.b.TEAM"), 6);
+        unrelated.entitlements = entitlements(&["group.b"], false);
+        let all = [&old, &profile("new", Some(host), 6), &profile("e", Some(ext), 6), &unrelated];
+        for bundle in [host, ext] {
+            assert_eq!(
+                required_entitlements(bundle, &all, None, "TEAM"),
+                entitlements(&["group.a"], true)
+            );
+        }
+    }
+
+    #[test]
+    fn installed_host_entitlements_suffice_when_profiles_lost_them() {
+        let host = "com.a.TEAM";
+        let ext = "com.a.TEAM.OTHERTEAM1.Widget.TEAM";
+        let h = profile("h", Some(host), 6);
+        let e = profile("e", Some(ext), 6);
+        for installed_id in [host, "com.a"] {
+            let mut app = plist::Dictionary::new();
+            app.insert(
+                "Entitlements".into(),
+                plist::Value::Dictionary(entitlements_plist(&["group.a"], false)),
+            );
+            let apps = HashMap::from([(installed_id.to_string(), plist::Value::Dictionary(app))]);
+            for bundle in [host, ext] {
+                assert_eq!(
+                    required_entitlements(bundle, &[&h, &e], Some(&apps), "TEAM"),
+                    entitlements(&["group.a"], false)
+                );
+            }
+        }
     }
 }

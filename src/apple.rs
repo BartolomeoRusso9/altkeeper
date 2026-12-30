@@ -13,6 +13,7 @@ use isideload::{
         grandslam::{CLIENT_BUNDLE_ID, CLIENT_INFO, CLIENT_SERIAL_NUMBER, CLIENT_USER_AGENT},
     },
     dev::{
+        app_groups::AppGroupsApi,
         app_ids::{AppId, AppIdsApi, Profile},
         developer_session::DeveloperSession,
         device_type::DeveloperDeviceType,
@@ -27,6 +28,7 @@ use isideload::{
 use serde::{Deserialize, Serialize};
 
 use crate::phone::dbg;
+use crate::profile::RequiredEntitlements;
 
 const ACCOUNT_FILE: &str = "account.json";
 const STATE_DIR: &str = "state";
@@ -1181,6 +1183,36 @@ pub async fn ensure_app_id(
     sess.add_app_id(team, name, bundle, DeveloperDeviceType::Ios)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Re-enables on an App ID what the install flow configures. Assignment replaces the set of
+/// groups at Apple, so `needed.app_groups` must be the complete required set.
+pub async fn restore_entitlements(
+    sess: &mut DeveloperSession,
+    team: &DeveloperTeam,
+    app: &mut AppId,
+    needed: &RequiredEntitlements,
+) -> Result<(), String> {
+    if !needed.app_groups.is_empty() {
+        app.ensure_group_feature(sess, team).await.map_err(|e| e.to_string())?;
+        let mut groups = Vec::new();
+        for identifier in &needed.app_groups {
+            let group = sess
+                .ensure_app_group(team, &app.name, identifier, None)
+                .await
+                .map_err(|e| e.to_string())?;
+            groups.push(group);
+        }
+        sess.assign_app_groups(team, &groups, app, None)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    if needed.increased_memory_limit {
+        sess.add_increased_memory_limit(team, app)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub async fn download_profile(

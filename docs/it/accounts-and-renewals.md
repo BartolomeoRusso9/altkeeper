@@ -71,6 +71,10 @@ impostazione predefinita. Se la attivi, il rinnovo registra un App ID mancante p
 il profilo, consumando la quota dell'Apple ID gratuito di 10 App ID ogni 7 giorni. Se la quota è
 esaurita, il rinnovo fallisce esplicitamente invece di saltare l'app; le dry-run non registrano.
 
+Il rinnovo ripristina anche gli App Groups e il limite di memoria aumentato su un App ID quando il
+nuovo profilo non ha ciò che avevano i profili precedenti o l'app installata. Se non ci riesce, il
+nuovo profilo non viene installato e il rinnovo risulta incompleto.
+
 ## Pianifica i rinnovi
 
 Scegli un solo sistema di pianificazione:
