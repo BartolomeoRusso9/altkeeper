@@ -571,12 +571,15 @@ async fn cmd_renew(
                 app_groups: required.app_groups.clone(),
                 increased_memory_limit: missing.increased_memory_limit,
             };
-            let failure = match apple::restore_entitlements(&mut sess, &team, &mut app, &needed)
-                .await
-            {
-                Ok(()) => {
-                    let new = apple::download_profile(&mut sess, &team, &app).await?;
-                    (bytes, expected) = verify_download(new, &team_id, bundle, say)?;
+            let restored = async {
+                apple::restore_entitlements(&mut sess, &team, &mut app, &needed).await?;
+                let new = apple::download_profile(&mut sess, &team, &app).await?;
+                verify_download(new, &team_id, bundle, say)
+            }
+            .await;
+            let failure = match restored {
+                Ok(download) => {
+                    (bytes, expected) = download;
                     let still = required.missing_from(&expected.entitlements);
                     (!still.is_empty()).then(|| still.to_string())
                 }

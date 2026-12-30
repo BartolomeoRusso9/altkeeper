@@ -81,7 +81,7 @@ impl fmt::Display for RequiredEntitlements {
 
 /// Union of the evidence for the whole app/extension family of `bundle` (the installer gives
 /// host and extensions the same group): every phone profile, including older ones, and the
-/// installed host app. `profiles` must all belong to `team`.
+/// installed host app if signed by `team`. `profiles` must all belong to `team`.
 pub fn required_entitlements(
     bundle: &str,
     profiles: &[&PhoneProfile],
@@ -104,7 +104,14 @@ pub fn required_entitlements(
                 .get(id)
                 .and_then(|app| app.as_dictionary())
                 .and_then(|app| app.get("Entitlements"))
-                .and_then(|v| v.as_dictionary());
+                .and_then(|v| v.as_dictionary())
+                // An App Store copy can be installed under the unsuffixed ID: only trust
+                // apps signed by this team.
+                .filter(|e| {
+                    e.get("application-identifier")
+                        .and_then(|v| v.as_string())
+                        .is_some_and(|id| id.starts_with(&format!("{team}.")))
+                });
             if let Some(e) = entitlements {
                 required.merge(&RequiredEntitlements::from_plist(e));
             }
@@ -707,12 +714,7 @@ mod tests {
         let h = profile("h", Some(host), 6);
         let e = profile("e", Some(ext), 6);
         for installed_id in [host, "com.a"] {
-            let mut app = plist::Dictionary::new();
-            app.insert(
-                "Entitlements".into(),
-                plist::Value::Dictionary(entitlements_plist(&["group.a"], false)),
-            );
-            let apps = HashMap::from([(installed_id.to_string(), plist::Value::Dictionary(app))]);
+            let apps = HashMap::from([(installed_id.to_string(), installed_app("TEAM.com.a.TEAM"))]);
             for bundle in [host, ext] {
                 assert_eq!(
                     required_entitlements(bundle, &[&h, &e], Some(&apps), "TEAM"),
@@ -720,5 +722,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn installed_app(application_identifier: &str) -> plist::Value {
+        let mut e = entitlements_plist(&["group.a"], false);
+        e.insert("application-identifier".into(), application_identifier.into());
+        let mut app = plist::Dictionary::new();
+        app.insert("Entitlements".into(), plist::Value::Dictionary(e));
+        plist::Value::Dictionary(app)
+    }
+
+    #[test]
+    fn app_store_copy_adds_no_requirements() {
+        let h = profile("h", Some("com.a.TEAM"), 6);
+        let apps = HashMap::from([("com.a".to_string(), installed_app("VENDOR.com.a"))]);
+        assert!(required_entitlements("com.a.TEAM", &[&h], Some(&apps), "TEAM").is_empty());
     }
 }

@@ -66,16 +66,16 @@ fails, AltKeeper logs a warning and falls back to all known profiles for the con
 regardless of expiry, even with `--force --installed-only`. It does not guarantee renewal of only
 installed profiles. Read `altkeeper renew --help` for the complete option list.
 
+Renewal also restores App Groups and the increased memory limit on an App ID when the new profile
+lacks what earlier profiles or the installed app had. If that fails, the new profile is not
+installed and the renewal is reported as incomplete.
+
 ### Automatically register missing App IDs
 
 The dashboard option **Auto-register missing App IDs** is off by default. When enabled, renewal
 registers a missing App ID before downloading its profile, consuming the free account's quota of
 10 App IDs per 7 days. If no quota remains, renewal fails explicitly instead of skipping the app;
 dry runs never register.
-
-Renewal also restores App Groups and the increased memory limit on an App ID when the new profile
-lacks what earlier profiles or the installed app had. If that fails, the new profile is not
-installed and the renewal is reported as incomplete.
 
 ## Schedule renewals
 
