@@ -40,6 +40,16 @@ legacy `/api/install` endpoint).
 The optional JIT setting attempts to launch the installed app and enable JIT. If JIT activation
 fails, the app remains installed and the job log reports the failure.
 
+## Apple Watch apps
+
+An IPA that embeds a Watch app lists it among its extensions, marked **Apple Watch**. Untick it to
+remove it before signing. When it is kept, AltKeeper registers the Watch paired with the iPhone on
+your developer team and signs the Watch app and its extensions too. Each of them uses one App ID
+(free accounts get 10).
+
+This is not yet verified on a real Apple Watch. It is also not verified whether renewed Watch
+profiles reach the watch: if the Watch app stops opening, install the IPA again.
+
 ## Sources
 
 Like AltStore, the dashboard can add app sources: an `https://` URL to a JSON document in the

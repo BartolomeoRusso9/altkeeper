@@ -157,5 +157,6 @@ jobs:
           target_commitish: ${{ github.sha }}
           body: |
             Modified MPL-2.0 source: [`vendor/omnisette/`](https://github.com/${{ github.repository }}/tree/${{ github.sha }}/vendor/omnisette).
+            Modified LGPL-2.1 source: [`vendor/apple-codesign-quick/`](https://github.com/${{ github.repository }}/tree/${{ github.sha }}/vendor/apple-codesign-quick).
           files: dist/*
           fail_on_unmatched_files: true

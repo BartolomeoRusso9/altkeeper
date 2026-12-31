@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Apple Watch apps** embedded in an IPA are now re-identified, provisioned and signed together
+  with the iPhone app (#52), and can be left out in the extension selection. The Watch app and each
+  of its extensions use one App ID each (free accounts get 10). Not yet verified on a real Apple
+  Watch.
+
 ## 0.7.0
 
 ### Added

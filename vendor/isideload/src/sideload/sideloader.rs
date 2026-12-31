@@ -251,6 +251,8 @@ impl<C: MaxCertsCallback> Sideloader<C> {
         for ext in app.bundle.app_extensions_mut() {
             ext.write_info()?;
         }
+        app.bundle
+            .try_for_each_watch_bundle_mut(&mut |watch| watch.write_info())?;
         for ext in app.bundle.frameworks_mut() {
             ext.write_info()?;
         }
