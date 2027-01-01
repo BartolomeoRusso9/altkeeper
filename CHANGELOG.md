@@ -4,10 +4,11 @@
 
 ### Security
 - **AltServer listener running out of memory**: any device on the local network could open unlimited
-  connections and partial uploads until AltKeeper was killed. There is now a limit on open
-  connections and on the memory all uploads use together: half of the memory of the container or
-  machine, at most 1 GB. An upload that stops for 30 seconds is closed. An IPA larger than the limit
-  is refused, so a container with 256 MB accepts apps up to 128 MB from AltStore.
+  connections and partial uploads, or send oversized requests, until AltKeeper was killed. There is
+  now a limit on open connections, on the size of parsed requests and log lines, and on the memory
+  all uploads use together: 1 GB, or on Linux half of the memory of the container or machine if that
+  is less. An upload that stops for 30 seconds is closed. An IPA larger than the limit is refused, so
+  a container with 256 MB accepts apps up to 128 MB from AltStore.
 
 ## 0.7.2
 

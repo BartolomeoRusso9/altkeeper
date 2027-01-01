@@ -27,6 +27,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
@@ -55,9 +56,10 @@ fn profile_dir() -> std::path::PathBuf {
 
 const SERVICE_TYPE: &str = "_altserver._tcp.local.";
 const MAX_JSON: usize = 4 * 1024 * 1024;
-/// Above this size a message is handled one at a time: once parsed, JSON can take many times
-/// its length in memory.
+/// All messages above this size share `MAX_JSON` bytes until they have been handled.
 const LARGE_JSON: usize = 64 * 1024;
+/// More items than any real request has in a list.
+const MAX_ITEMS: usize = 1000;
 const MIB: u64 = 1024 * 1024;
 /// IPAs are kept in memory: this is the most all uploads may take together. It is less where
 /// there is little memory, see `upload_budget`.
@@ -106,7 +108,7 @@ struct Ctx {
 struct Limits {
     /// Open connections of each address.
     connections: Mutex<HashMap<IpAddr, usize>>,
-    /// One permit: a single message above `LARGE_JSON` at a time.
+    /// One permit for each KiB of messages above `LARGE_JSON`.
     large_json: Semaphore,
     /// One permit for each MiB of IPA in memory.
     uploads: Semaphore,
@@ -117,7 +119,7 @@ impl Limits {
     fn new(uploads_mib: u32) -> Arc<Self> {
         Arc::new(Self {
             connections: Mutex::default(),
-            large_json: Semaphore::new(1),
+            large_json: Semaphore::new(MAX_JSON / 1024),
             uploads: Semaphore::new(uploads_mib as usize),
             uploads_mib,
         })
@@ -170,15 +172,30 @@ fn upload_budget(memory: Option<u64>) -> u32 {
 
 /// Memory of the container or of the machine, where Linux says it; `None` elsewhere.
 fn memory_limit() -> Option<u64> {
-    let read = |path: &str| std::fs::read_to_string(path).ok();
-    let cgroup = [
-        "/sys/fs/cgroup/memory.max",
-        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
-    ]
-    .into_iter()
-    .filter_map(|path| read(path)?.trim().parse::<u64>().ok());
-    let total = read("/proc/meminfo").and_then(|text| mem_total(&text));
+    let read = |path: &Path| std::fs::read_to_string(path).ok();
+    let own = read(Path::new("/proc/self/cgroup")).unwrap_or_default();
+    let cgroup = cgroup_files(&own)
+        .into_iter()
+        .filter_map(|path| read(&path)?.trim().parse::<u64>().ok());
+    let total = read(Path::new("/proc/meminfo")).and_then(|text| mem_total(&text));
     cgroup.chain(total).min()
+}
+
+/// Files that may hold a limit: cgroup v1, and v2 from the process's own group up to the root
+/// (in a container the root is the container itself, for a systemd service it is not).
+fn cgroup_files(own: &str) -> Vec<std::path::PathBuf> {
+    let root = Path::new("/sys/fs/cgroup");
+    let group = own
+        .lines()
+        .find_map(|l| l.strip_prefix("0::/"))
+        .unwrap_or("");
+    let mut files = vec![root.join("memory/memory.limit_in_bytes")];
+    files.extend(
+        Path::new(group)
+            .ancestors()
+            .map(|g| root.join(g).join("memory.max")),
+    );
+    files
 }
 
 fn mem_total(meminfo: &str) -> Option<u64> {
@@ -398,7 +415,8 @@ async fn read_frame<'a, R: AsyncRead + Unpin>(
         ));
     }
     let permit = if n as usize > LARGE_JSON {
-        let permit = tokio::time::timeout(IO_TIMEOUT, large_json.acquire())
+        let kib = (n as usize).div_ceil(1024) as u32;
+        let permit = tokio::time::timeout(IO_TIMEOUT, large_json.acquire_many(kib))
             .await
             .map_err(|_| {
                 crate::tr!(
@@ -424,6 +442,110 @@ async fn read_frame<'a, R: AsyncRead + Unpin>(
         })?
         .map_err(|e| e.to_string())?;
     Ok(Some((body, permit)))
+}
+
+/// The fields AltServer uses. Nothing else of a request is kept.
+const FIELDS: [&str; 9] = [
+    "identifier",
+    "udid",
+    "contentSize",
+    "processID",
+    "processName",
+    "provisioningProfiles",
+    "activeProfiles",
+    "bundleIdentifier",
+    "bundleIdentifiers",
+];
+
+/// Parses a request without letting it grow: a generic `Value` of a few MB of JSON can take
+/// hundreds of MB. Only `FIELDS` are kept, as plain values or lists of them.
+fn parse_request(body: &[u8]) -> serde_json::Result<Value> {
+    let mut json = serde_json::Deserializer::from_slice(body);
+    let request = Keep::Request.deserialize(&mut json)?;
+    json.end()?;
+    Ok(request)
+}
+
+/// What to keep of the next JSON value; the rest is skipped and becomes null.
+#[derive(Clone, Copy, PartialEq)]
+enum Keep {
+    Request,
+    Field,
+    Item,
+}
+
+impl<'de> DeserializeSeed<'de> for Keep {
+    type Value = Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Keep {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(
+            f,
+            "an AltStore request with at most {MAX_ITEMS} items in a list"
+        )
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(v.into())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        if self != Keep::Field {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            return Ok(Value::Null);
+        }
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element_seed(Keep::Item)? {
+            if items.len() == MAX_ITEMS {
+                return Err(serde::de::Error::invalid_length(MAX_ITEMS + 1, &self));
+            }
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut fields = serde_json::Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if self == Keep::Request && FIELDS.contains(&key.as_str()) {
+                fields.insert(key, map.next_value_seed(Keep::Field)?);
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(if self == Keep::Request {
+            Value::Object(fields)
+        } else {
+            Value::Null
+        })
+    }
 }
 
 async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, v: &Value) -> Result<(), String> {
@@ -467,7 +589,7 @@ async fn handle_connection(stream: TcpStream, ctx: Ctx, peer: &str) {
                 break;
             }
         };
-        let req: Value = match serde_json::from_slice(&frame) {
+        let req = match parse_request(&frame) {
             Ok(v) => v,
             Err(_) => {
                 let _ = send(&wr, &error(ERR_INVALID_REQUEST)).await;
@@ -922,10 +1044,7 @@ async fn receive_and_install(
 
     // Il messaggio successivo deve essere BeginInstallationRequest.
     let (next, large) = match read_frame(rd, &limits.large_json).await {
-        Ok(Some((f, large))) => (
-            serde_json::from_slice::<Value>(&f).unwrap_or(Value::Null),
-            large,
-        ),
+        Ok(Some((f, large))) => (parse_request(&f).unwrap_or(Value::Null), large),
         _ => return Err(ERR_INVALID_REQUEST),
     };
     if next["identifier"] != "BeginInstallationRequest" {
@@ -995,7 +1114,7 @@ mod tests {
     }
 
     async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8>>, String> {
-        let large_json = Semaphore::new(1);
+        let large_json = Semaphore::new(MAX_JSON / 1024);
         let frame = super::read_frame(r, &large_json).await?;
         Ok(frame.map(|(body, _)| body))
     }
@@ -1016,6 +1135,48 @@ mod tests {
         assert!(limits.connect(peer(3)).is_some());
         drop(second);
         assert!(limits.connections.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn requests_keep_only_what_is_used() {
+        let parse = |text: &str| parse_request(text.as_bytes());
+        assert_eq!(
+            parse(
+                r#"{"version": 1, "identifier": "X", "extra": [{"": 0}], "contentSize": 5,
+                    "processID": null, "udid": {"a": [1]},
+                    "bundleIdentifiers": ["a", 1, ["b"], {"c": 1}]}"#
+            )
+            .unwrap(),
+            json!({"identifier": "X", "contentSize": 5, "processID": null, "udid": null,
+                   "bundleIdentifiers": ["a", 1, null, null]})
+        );
+        let list = |n| json!({"activeProfiles": vec![""; n]}).to_string();
+        assert!(parse(&list(MAX_ITEMS)).is_ok());
+        assert!(parse(&list(MAX_ITEMS + 1)).is_err());
+        assert!(parse("{} x").is_err());
+        assert!(parse(r#"{"identifier": "#).is_err());
+        assert_eq!(parse("[1]").unwrap(), Value::Null);
+    }
+
+    #[test]
+    fn limits_of_parent_groups_count() {
+        let files = |own| -> Vec<String> {
+            cgroup_files(own)
+                .iter()
+                .map(|f| f.display().to_string().replace('\\', "/"))
+                .collect()
+        };
+        let root = "/sys/fs/cgroup/memory.max";
+        assert_eq!(files("0::/\n")[1..], [root]);
+        assert_eq!(files("")[1..], [root]);
+        assert_eq!(
+            files("1:cpu:/x\n0::/system.slice/a.service\n")[1..],
+            [
+                "/sys/fs/cgroup/system.slice/a.service/memory.max",
+                "/sys/fs/cgroup/system.slice/memory.max",
+                root
+            ]
+        );
     }
 
     #[test]
@@ -1124,8 +1285,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn large_messages_are_handled_one_at_a_time() {
-        let large_json = Semaphore::new(1);
+    async fn large_messages_share_a_limit() {
+        // Room for one of them and a half.
+        let large_json = Semaphore::new(LARGE_JSON / 1024 * 3 / 2);
         let big = frame(json!({"padding": "x".repeat(LARGE_JSON)}));
         let small = frame(json!({"a": 1}));
         let mut first = big.as_slice();
