@@ -98,26 +98,43 @@ pub fn required_entitlements(
             }
         }
     }
-    if let Some(apps) = installed {
-        for id in [root, profile_app_id(root, team)] {
-            let entitlements = apps
-                .get(id)
-                .and_then(|app| app.as_dictionary())
-                .and_then(|app| app.get("Entitlements"))
-                .and_then(|v| v.as_dictionary())
-                // An App Store copy can be installed under the unsuffixed ID: only trust
-                // apps signed by this team.
-                .filter(|e| {
-                    e.get("application-identifier")
-                        .and_then(|v| v.as_string())
-                        .is_some_and(|id| id.starts_with(&format!("{team}.")))
-                });
-            if let Some(e) = entitlements {
-                required.merge(&RequiredEntitlements::from_plist(e));
-            }
-        }
+    if let Some(e) = installed_entitlements(bundle, profiles, installed, team) {
+        required.merge(&e);
     }
     required
+}
+
+/// What the installed host app of `bundle` uses now, or `None` if it cannot be read or is not
+/// signed by `team`.
+pub fn installed_entitlements(
+    bundle: &str,
+    profiles: &[&PhoneProfile],
+    installed: Option<&HashMap<String, plist::Value>>,
+    team: &str,
+) -> Option<RequiredEntitlements> {
+    let bundles: Vec<&str> = profiles.iter().filter_map(|p| p.bundle_id.as_deref()).collect();
+    let root = group_root(bundle, &bundles, team);
+    let mut found = None;
+    for id in [root, profile_app_id(root, team)] {
+        let entitlements = installed?
+            .get(id)
+            .and_then(|app| app.as_dictionary())
+            .and_then(|app| app.get("Entitlements"))
+            .and_then(|v| v.as_dictionary())
+            // An App Store copy can be installed under the unsuffixed ID: only trust
+            // apps signed by this team.
+            .filter(|e| {
+                e.get("application-identifier")
+                    .and_then(|v| v.as_string())
+                    .is_some_and(|id| id.starts_with(&format!("{team}.")))
+            });
+        if let Some(e) = entitlements {
+            found
+                .get_or_insert_with(RequiredEntitlements::default)
+                .merge(&RequiredEntitlements::from_plist(e));
+        }
+    }
+    found
 }
 
 impl PhoneProfile {
@@ -721,6 +738,23 @@ mod tests {
                     entitlements(&["group.a"], false)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn stale_profiles_do_not_change_what_the_installed_app_uses() {
+        let host = "com.a.TEAM";
+        let mut old = profile("old", Some(host), 1);
+        old.entitlements = entitlements(&["group.stale"], false);
+        let apps = HashMap::from([(host.to_string(), installed_app("TEAM.com.a.TEAM"))]);
+        assert_eq!(
+            installed_entitlements(host, &[&old], Some(&apps), "TEAM"),
+            Some(entitlements(&["group.a"], false))
+        );
+        // Unknown is not the same as needing nothing.
+        let vendor = HashMap::from([("com.a".to_string(), installed_app("VENDOR.com.a"))]);
+        for installed in [None, Some(&HashMap::new()), Some(&vendor)] {
+            assert_eq!(installed_entitlements(host, &[&old], installed, "TEAM"), None);
         }
     }
 

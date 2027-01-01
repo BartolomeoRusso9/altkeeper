@@ -2820,6 +2820,10 @@ async fn run_renew(
     .await;
     let ok = result.is_ok();
     let error = result.as_ref().err().map(|err| short_error(err));
+    // The short text can cut off the cause: check the full one too.
+    let retryable = result.as_ref().err().is_none_or(|err| {
+        retryable_renew_error(err) && retryable_renew_error(&short_error(err))
+    });
     if let Some(err) = &error {
         app.push_line(&format!("Error: {err}"));
     }
@@ -2844,7 +2848,7 @@ async fn run_renew(
         } else {
             let err = error.as_deref().unwrap_or("Unknown renewal error");
             updated.last_error = Some(err.to_owned());
-            if updated.enabled && updated.retry_count < MAX_RETRIES && retryable_renew_error(err) {
+            if updated.enabled && updated.retry_count < MAX_RETRIES && retryable {
                 updated.retry_at = Some(now() + RETRY_SECONDS);
                 retry_message = Some(format!(
                     "Automatic retry {}/{} in 30 minutes.",
@@ -4258,6 +4262,13 @@ mod tests {
         assert!(!updates.contains_key("com.example.d"));
         let error = crate::renewal_completion(&["com.example.b"], &[], 2).unwrap_err();
         assert!(retryable_renew_error(&error));
+        // The cause of a failed restore decides whether to sign in again.
+        let failed = |cause: &str| {
+            let affected = [format!("com.example.b: com.example.groups ({cause})")];
+            crate::renewal_completion(&[], &affected, 2).unwrap_err()
+        };
+        assert!(!retryable_renew_error(&failed("HTTP status 429 Too Many Requests")));
+        assert!(retryable_renew_error(&failed("connection reset")));
     }
 
     #[test]

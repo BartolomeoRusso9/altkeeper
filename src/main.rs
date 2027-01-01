@@ -585,14 +585,32 @@ async fn cmd_renew(
                     let still = required.missing_from(&expected.entitlements);
                     (!still.is_empty()).then(|| still.to_string())
                 }
-                Err(err) => Some(format!("{missing} ({err})")),
+                // Reports span several lines, but only the first one reaches the final error.
+                Err(err) => {
+                    let err = err.split_whitespace().collect::<Vec<_>>().join(" ");
+                    Some(format!("{missing} ({err})"))
+                }
             };
-            if let Some(what) = failure {
+            // An old profile can list something the app no longer uses: if Apple will not
+            // restore it, that must not stop the renewal.
+            let enough = profile::installed_entitlements(
+                bundle,
+                &mine,
+                installed.as_ref(),
+                &team_id,
+            )
+            .is_some_and(|used| used.missing_from(&expected.entitlements).is_empty());
+            if let Some(what) = failure.as_ref().filter(|_| enough) {
+                say(&crate::tr!(
+                    format!("      AVVISO: non ripristinato {what}. L'app installata non lo usa: si continua"),
+                    format!("      WARNING: not restored: {what}. The installed app does not use it: continuing")
+                ));
+            } else if let Some(what) = failure {
                 say(&crate::tr!(
                     format!("   {bundle}: profilo non installato, manca {what}"),
                     format!("   {bundle}: profile not installed, missing {what}")
                 ));
-                missing_entitlements.push(bundle);
+                missing_entitlements.push(format!("{bundle}: {what}"));
                 continue;
             }
         }
@@ -682,7 +700,7 @@ fn verify_download(
 /// callers so scheduled retries and the final failure notification still run.
 fn renewal_completion(
     missing_app_ids: &[&str],
-    missing_entitlements: &[&str],
+    missing_entitlements: &[String],
     renewed: usize,
 ) -> Result<(), String> {
     let mut errors = Vec::new();
@@ -1227,11 +1245,12 @@ mod cli_tests {
 
     #[test]
     fn profiles_without_required_entitlements_cannot_report_success() {
-        let error = super::renewal_completion(&[], &["com.example.a"], 1).unwrap_err();
+        let affected = ["com.example.a".to_string()];
+        let error = super::renewal_completion(&[], &affected, 1).unwrap_err();
         assert!(error.contains("1 renewed"));
         assert!(error.contains("com.example.a"));
         let both =
-            super::renewal_completion(&["com.example.b"], &["com.example.a"], 0).unwrap_err();
+            super::renewal_completion(&["com.example.b"], &affected, 0).unwrap_err();
         assert!(both.contains("no matching App ID"));
         assert!(both.contains("com.example.a") && both.contains("com.example.b"));
     }
