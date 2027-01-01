@@ -108,7 +108,14 @@ pub fn start(port: u16, phone: Option<SocketAddr>) -> Result<u16, String> {
     })?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let id = server_id()?;
-    register_bonjour(port, &id)?;
+    // Without multicast (some containers, or port 5353 already taken) AltServer can still be
+    // reached through unicast DNS-SD, so a failed announcement must not stop it.
+    if let Err(e) = register_bonjour(port, &id) {
+        log(&crate::tr!(
+            format!("annuncio Bonjour non riuscito ({e}): AltServer resta attivo, ma AltStore potrebbe non trovarlo"),
+            format!("Bonjour announcement failed ({e}): AltServer keeps running, but AltStore may not find it")
+        ));
+    }
     log(&crate::tr!(
         format!("in ascolto sulla porta {port}, serverID {}...", &id[..8]),
         format!("listening on port {port}, serverID {}...", &id[..8])

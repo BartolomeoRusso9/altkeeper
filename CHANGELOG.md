@@ -6,6 +6,8 @@
 - **Some IPAs failing to install with `0xe8008017`**: restrictive folder permissions stored in the
   IPA were passed on to the iPhone. Folders and files now get standard permissions. Ported from
   @SamuelDSR's fork.
+- **AltServer not starting when Bonjour is unavailable**, for example in a container without
+  multicast. It now logs the problem and keeps running. Ported from @ethanbanker's fork.
 
 ## 0.7.1
 
