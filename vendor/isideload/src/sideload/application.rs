@@ -16,13 +16,44 @@ use rootcause::option_ext::OptionExt;
 use rootcause::prelude::*;
 use sha1::Digest;
 use sha2::Sha256;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 use zip::ZipArchive;
 
 static ALT_PAIRING_FILE: &str = "ALTPairingFile.dat";
+
+/// [altkeeper patch] Extract an IPA with usable directory permissions.
+///
+/// zip 9 restores the directory modes stored in the archive (e.g. 0o555 or 0o644). They would
+/// travel into the IPA sent to the iPhone, where installd cannot fill or traverse those
+/// directories and reports 0xe8008017.
+fn extract_ipa(archive_path: &Path, destination: &Path) -> Result<(), Report> {
+    let file = File::open(archive_path).context("Failed to open application archive")?;
+    let mut archive = ZipArchive::new(file).context("Failed to open application archive")?;
+    archive
+        .extract(destination)
+        .context("Failed to extract application archive")?;
+    #[cfg(unix)]
+    normalize_directory_modes(destination)
+        .context("Failed to normalize extracted directory permissions")?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn normalize_directory_modes(root: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    // Parents first: a directory without its x bit cannot be listed.
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755))?;
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            normalize_directory_modes(&entry.path())?;
+        }
+    }
+    Ok(())
+}
 
 pub struct Application {
     pub bundle: Bundle,
@@ -34,6 +65,9 @@ pub struct Application {
 pub struct IpaExtensionInfo {
     pub bundle_id: String,
     pub name: String,
+    pub watch_app: bool,
+    /// App IDs needed to keep it: a Watch app also needs one per extension inside it.
+    pub app_ids: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +93,9 @@ pub fn inspect_ipa(path: &Path) -> Result<IpaManifest, Report> {
     let mut main = None;
     let mut extensions = Vec::new();
     let mut ids = HashSet::new();
+    // Extensions per Watch app directory, and the directory of each listed Watch app.
+    let mut watch_extensions: HashMap<String, usize> = HashMap::new();
+    let mut watch_dirs: HashMap<String, String> = HashMap::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         let entry_name = entry.name()?.into_owned();
@@ -68,7 +105,18 @@ pub fn inspect_ipa(path: &Path) -> Result<IpaManifest, Report> {
         let is_extension = parts.len() == 5 && parts[0] == "Payload"
             && parts[1].ends_with(".app") && parts[2] == "PlugIns"
             && parts[3].ends_with(".appex") && parts[4] == "Info.plist";
-        if !is_main && !is_extension { continue; }
+        let in_watch_app = parts.len() >= 5 && parts[0] == "Payload"
+            && parts[1].ends_with(".app") && parts[2] == "Watch"
+            && parts[3].ends_with(".app") && parts[parts.len() - 1] == "Info.plist";
+        let is_watch_app = in_watch_app && parts.len() == 5;
+        // Watch/Y.app/(PlugIns/Z.appex/)+Info.plist
+        if in_watch_app && parts.len() >= 7 && parts.len() % 2 == 1
+            && parts[4..parts.len() - 1].chunks(2)
+                .all(|pair| pair[0] == "PlugIns" && pair[1].ends_with(".appex"))
+        {
+            *watch_extensions.entry(parts[3].to_string()).or_default() += 1;
+        }
+        if !is_main && !is_extension && !is_watch_app { continue; }
         if entry.size() > 512 * 1024 {
             bail!(SideloadError::InvalidBundle("Info.plist exceeds 512 KiB".into()));
         }
@@ -85,18 +133,31 @@ pub fn inspect_ipa(path: &Path) -> Result<IpaManifest, Report> {
         let name = display_name(&info, if is_main {
             parts[1].trim_end_matches(".app")
         } else {
-            parts[3].trim_end_matches(".appex")
+            parts[3].trim_end_matches(".appex").trim_end_matches(".app")
         });
         if is_main {
             if main.replace((bundle_id, name)).is_some() {
                 bail!(SideloadError::InvalidBundle("Multiple apps in IPA".into()));
             }
         } else {
-            extensions.push(IpaExtensionInfo { bundle_id, name });
+            if is_watch_app {
+                watch_dirs.insert(bundle_id.clone(), parts[3].to_string());
+            }
+            extensions.push(IpaExtensionInfo {
+                bundle_id,
+                name,
+                watch_app: is_watch_app,
+                app_ids: 1,
+            });
         }
     }
     let (bundle_id, name) = main.ok_or_report()
         .context("IPA is missing Payload/*.app/Info.plist")?;
+    for extension in &mut extensions {
+        if let Some(dir) = watch_dirs.get(&extension.bundle_id) {
+            extension.app_ids += watch_extensions.get(dir).copied().unwrap_or(0);
+        }
+    }
     extensions.sort_by(|a, b| a.bundle_id.cmp(&b.bundle_id));
     Ok(IpaManifest { bundle_id, name, extensions })
 }
@@ -193,6 +254,27 @@ fn altstore_original_id(bundle_id: &str) -> Option<&'static str> {
     (is_team && rest == ALTSTORE_BUNDLE_ID).then_some(ALTSTORE_BUNDLE_ID)
 }
 
+/// Points a Watch bundle's references to its companion app (or, in legacy watchOS apps, to
+/// the Watch app) at the new main bundle ID.
+fn rewrite_watch_references(info: &mut plist::Dictionary, old: &str, new: &str) {
+    fn rewrite(value: Option<&mut plist::Value>, old: &str, new: &str) {
+        let Some(plist::Value::String(id)) = value else { return };
+        let Some(rest) = id.strip_prefix(old) else { return };
+        if rest.is_empty() || rest.starts_with('.') {
+            *id = format!("{new}{rest}");
+        }
+    }
+    rewrite(info.get_mut("WKCompanionAppBundleIdentifier"), old, new);
+    let attributes = info
+        .get_mut("NSExtension")
+        .and_then(plist::Value::as_dictionary_mut)
+        .and_then(|extension| extension.get_mut("NSExtensionAttributes"))
+        .and_then(plist::Value::as_dictionary_mut);
+    if let Some(attributes) = attributes {
+        rewrite(attributes.get_mut("WKAppBundleIdentifier"), old, new);
+    }
+}
+
 pub fn valid_custom_bundle_id(id: &str) -> bool {
     if id.len() > 160 || id.len() < 3 || !id.contains('.') { return false; }
     id.split('.').all(|part| {
@@ -230,13 +312,7 @@ impl Application {
             isideload_vfs::fs::create_dir_all(&temp_path)
                 .context("Failed to create temporary directory")?;
 
-            let file = File::open(&path).context("Failed to open application archive")?;
-            let mut archive =
-                ZipArchive::new(file).context("Failed to open application archive")?;
-
-            archive
-                .extract(&temp_path)
-                .context("Failed to extract application archive")?;
+            extract_ipa(&path, &temp_path)?;
 
             let payload_folder = temp_path.join("Payload");
             if isideload_vfs::fs::metadata(&payload_folder).is_ok() && payload_folder.is_dir() {
@@ -283,11 +359,14 @@ impl Application {
         })
     }
 
-    /// Exclude unchecked .appex bundles before registering App IDs or signing.
+    /// Exclude unchecked .appex bundles and Watch apps before registering App IDs or signing.
     /// This mutates only the extracted temporary copy, never the original IPA.
     pub fn retain_extensions(&mut self, keep_ids: &[String]) -> Result<(), Report> {
         let keep: HashSet<&str> = keep_ids.iter().map(String::as_str).collect();
-        let known: HashSet<&str> = self.bundle.app_extensions().iter()
+        let selectable = || {
+            self.bundle.app_extensions().iter().chain(self.bundle.watch_apps())
+        };
+        let known: HashSet<&str> = selectable()
             .filter_map(|e| e.bundle_identifier()).collect();
         for id in &keep {
             if !known.contains(id) {
@@ -296,12 +375,19 @@ impl Application {
                 ));
             }
         }
-        let unwanted: Vec<PathBuf> = self.bundle.app_extensions().iter()
+        let unwanted: Vec<PathBuf> = selectable()
             .filter(|e| !e.bundle_identifier().is_some_and(|id| keep.contains(id)))
             .map(|e| e.bundle_dir.clone()).collect();
+        let watch_dir = self.bundle.bundle_dir.join("Watch");
         for path in &unwanted {
             isideload_vfs::fs::remove_dir_all(path)
                 .context("Could not remove an excluded extension")?;
+        }
+        if unwanted.iter().any(|path| path.starts_with(&watch_dir))
+            && isideload_vfs::fs::read_dir(&watch_dir)?.next().is_none()
+        {
+            isideload_vfs::fs::remove_dir_all(&watch_dir)
+                .context("Could not remove the empty Watch directory")?;
         }
         // Re-scan the bundle so removed extensions' nested frameworks and
         // dylibs are not left in the signing tree.
@@ -326,6 +412,8 @@ impl Application {
                 for ext in self.bundle.app_extensions_mut() {
                     ext.write_info()?;
                 }
+                self.bundle
+                    .try_for_each_watch_bundle_mut(&mut |watch| watch.write_info())?;
             }
         }
         if let Some(name) = display_name {
@@ -425,8 +513,7 @@ impl Application {
         main_app_bundle_id: &str,
         main_app_id_str: &str,
     ) -> Result<(), Report> {
-        let extensions = self.bundle.app_extensions_mut();
-        for ext in extensions.iter_mut() {
+        let rewrite_id = |ext: &mut Bundle| -> Result<(), Report> {
             if let Some(id) = ext.bundle_identifier() {
                 if !(id.starts_with(main_app_bundle_id) && id.len() > main_app_bundle_id.len()) {
                     bail!(SideloadError::InvalidBundle(format!(
@@ -442,7 +529,16 @@ impl Application {
                     ));
                 }
             }
+            Ok(())
+        };
+        for ext in self.bundle.app_extensions_mut() {
+            rewrite_id(ext)?;
         }
+        self.bundle.try_for_each_watch_bundle_mut(&mut |watch| {
+            rewrite_id(watch)?;
+            rewrite_watch_references(&mut watch.app_info, main_app_bundle_id, main_app_id_str);
+            Ok(())
+        })?;
         self.bundle.set_bundle_identifier(main_app_id_str);
 
         Ok(())
@@ -457,6 +553,7 @@ impl Application {
         let extension_refs: Vec<_> = self.bundle.app_extensions().iter().collect();
         let mut bundles_with_app_id = vec![&self.bundle];
         bundles_with_app_id.extend(extension_refs);
+        bundles_with_app_id.extend(self.bundle.watch_bundles());
 
         let list_app_ids_response = dev_session
             .list_app_ids(team, None)
@@ -659,6 +756,32 @@ impl std::fmt::Display for SpecialApp {
 #[cfg(test)]
 mod tests {
     use super::{ALTSTORE_BUNDLE_ID, Application, altstore_original_id};
+
+    /// Regression (0xe8008017): restrictive directory modes in the IPA must not be restored.
+    #[cfg(unix)]
+    #[test]
+    fn extraction_resets_directory_modes() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("isideload-modes-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let ipa = root.join("Demo.ipa");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&ipa).unwrap());
+        let mode = |mode| zip::write::SimpleFileOptions::default().unix_permissions(mode);
+        zip.add_directory("Payload/Demo.app/", mode(0o555)).unwrap();
+        zip.add_directory("Payload/Demo.app/Content/", mode(0o644)).unwrap();
+        zip.start_file("Payload/Demo.app/Content/data", mode(0o644)).unwrap();
+        std::io::Write::write_all(&mut zip, b"data").unwrap();
+        zip.finish().unwrap();
+
+        let out = root.join("out");
+        super::extract_ipa(&ipa, &out).unwrap();
+        for dir in ["Payload/Demo.app", "Payload/Demo.app/Content"] {
+            let mode = std::fs::metadata(out.join(dir)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755, "{dir}");
+        }
+        assert_eq!(std::fs::read(out.join("Payload/Demo.app/Content/data")).unwrap(), b"data");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn altstore_is_recognised_unsigned_and_already_signed() {

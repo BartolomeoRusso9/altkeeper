@@ -91,6 +91,39 @@ assert(!html.includes('class="brand-mark" aria-hidden="true">AK</span>'));
 assert(html.includes('"/api/discord/test"'));
 console.log("Localized dashboard JavaScript syntax, actions, labels and layout OK");
 
+// A Watch app is marked as such and counts one App ID for itself and each of its extensions.
+{
+  const element = () => ({
+    dataset: {}, children: [],
+    append(...nodes) { this.children.push(...nodes); },
+  });
+  const list = element();
+  list.replaceChildren = () => { list.children = []; };
+  list.querySelectorAll = () => list.children.map(label => label.children[0]);
+  const nodes = { "extension-list": list, "extension-summary": {}, "extension-options": {}, "install-original": {} };
+  const context = vm.createContext({
+    $: id => nodes[id], t: x => x, state: null, pendingInstall: null,
+    document: { createElement: element },
+  });
+  for (const name of ["updateExtensionSummary", "showExtensionOptions"]) {
+    const fn = embedded[1].match(new RegExp("function " + name + "\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n\\}"));
+    assert(fn, "missing extension selection helper: " + name);
+    vm.runInContext(fn[0], context);
+  }
+  context.info = { extensions: [
+    { bundle_id: "a.widget", name: "Widget" },
+    { bundle_id: "a.watch", name: "Watch", watch_app: true, app_ids: 3 },
+  ] };
+  vm.runInContext("showExtensionOptions(info)", context);
+  const [widget, watch] = list.children.map(label => label.children[1].children[1].textContent);
+  assert.equal(widget, "a.widget");
+  assert.equal(watch, "Apple Watch · a.watch");
+  assert.equal(nodes["extension-summary"].textContent, "Up to 5 App IDs (2 extensions)");
+  list.children[1].children[0].checked = false;
+  vm.runInContext("updateExtensionSummary()", context);
+  assert.equal(nodes["extension-summary"].textContent, "Up to 2 App IDs (1 extensions)");
+}
+
 // Installation progress stays next to the IPA controls, including its final
 // failure/success. A later renewal moves the same panel back without copying
 // log nodes or losing the reader's scroll position.

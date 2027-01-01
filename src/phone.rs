@@ -2,13 +2,14 @@
 //! TLS-PSK, RSD e client misagent per i profili di provisioning.
 
 use std::any::Any;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use idevice::{
+    companion_proxy::CompanionProxy,
     core_device_proxy::CoreDeviceProxy,
     debug_proxy::DebugProxyClient,
     dvt::{
@@ -301,6 +302,11 @@ impl PhoneLink {
     /// Installed user-app bundle IDs, not Apple Developer App IDs or provisioning profiles.
     /// Fail closed on a lookup error: unattended renewal must never guess.
     pub async fn installed_app_ids(&mut self) -> Result<HashSet<String>, String> {
+        Ok(self.installed_apps().await?.into_keys().collect())
+    }
+
+    /// User apps (hosts only, no extensions) with their InstallationProxy dictionaries.
+    pub async fn installed_apps(&mut self) -> Result<HashMap<String, plist::Value>, String> {
         let apps = match self {
             Self::Legacy { provider, .. }
             | Self::Rsd {
@@ -324,7 +330,32 @@ impl PhoneLink {
                 client.get_apps(Some("User"), None).await.map_err(dbg)?
             }
         };
-        Ok(apps.into_keys().collect())
+        Ok(apps)
+    }
+
+    /// UDIDs of the Apple Watches paired with this iPhone.
+    pub async fn paired_watches(&mut self) -> Result<Vec<String>, String> {
+        match self {
+            Self::Legacy { provider, .. }
+            | Self::Rsd {
+                usb: Some(provider),
+                ..
+            } => {
+                let mut client = CompanionProxy::connect(provider).await.map_err(dbg)?;
+                client.get_device_registry().await.map_err(dbg)
+            }
+            Self::Rsd {
+                adapter,
+                hs,
+                usb: None,
+                ..
+            } => {
+                let mut client = CompanionProxy::connect_rsd(adapter, hs)
+                    .await
+                    .map_err(dbg)?;
+                client.get_device_registry().await.map_err(dbg)
+            }
+        }
     }
 
     pub async fn install_profile(&mut self, profile: Vec<u8>) -> Result<(), String> {

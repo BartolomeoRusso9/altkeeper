@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.2
+
+### Added
+- **Apple Watch apps** embedded in an IPA are now re-identified, provisioned and signed together
+  with the iPhone app (#52), and can be left out in the extension selection. The Watch app and each
+  of its extensions use one App ID each (free accounts get 10). Not yet verified on a real Apple
+  Watch.
+
+### Fixed
+- **Some IPAs failing to install with `0xe8008017`**: restrictive folder permissions stored in the
+  IPA were passed on to the iPhone. Folders and files now get standard permissions. Ported from
+  @SamuelDSR's fork.
+- **AltServer not starting when Bonjour is unavailable**, for example in a container without
+  multicast. It now logs the problem and keeps running. Ported from @ethanbanker's fork.
+- **Dashboard slowing down over time**: it reads only the end of `renew.log` instead of the whole
+  file on every refresh, and checks an unreachable iPhone every 5 minutes instead of every minute.
+  Ported from @ethanbanker's fork.
+- **SMS verification failing with HTTP 412** when Apple picks a different trusted phone number from
+  the one requested. Ported from @hbq0405's altkeeper-zh.
+- **`-20970` shown as "Incorrect Apple ID or password"**: the dashboard now says that Apple rejected
+  the request and that the password may be correct (#54). Ported from @hbq0405's altkeeper-zh.
+- **Renewed apps no longer lose App Groups or the increased memory limit**, which left them unable
+  to launch (#50). Renewal restores the capability on the App ID and does not install a profile
+  that lacks what the installed app uses. The next renewal also repairs apps already affected, if
+  their App ID and the profiles or installed app on the iPhone still show what they need.
+
 ## 0.7.1
 
 ### Fixed

@@ -17,6 +17,7 @@ pub struct Bundle {
     pub bundle_dir: PathBuf,
 
     app_extensions: Vec<Bundle>,
+    watch_apps: Vec<Bundle>,
     frameworks: Vec<Bundle>,
     _libraries: Vec<String>,
 }
@@ -63,6 +64,27 @@ impl Bundle {
             Vec::new()
         };
 
+        // Load Apple Watch apps from the Watch directory
+        let watch_dir = bundle_path.join("Watch");
+        // Not just `exists`: an executable may be called `Watch`.
+        let watch_apps = if isideload_vfs::fs::metadata(&watch_dir).is_ok_and(|m| m.is_dir()) {
+            isideload_vfs::fs::read_dir(&watch_dir)
+                .context(SideloadError::InvalidBundle(
+                    "Failed to read Watch directory".to_string(),
+                ))?
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| {
+                    entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
+                        && entry.path().extension().is_some_and(|ext| ext == "app")
+                        && isideload_vfs::fs::metadata(&entry.path().join("Info.plist")).is_ok()
+                })
+                // The signer would still find a Watch app dropped here: fail instead.
+                .map(|entry| Bundle::new(entry.path()))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        };
+
         // Load frameworks from Frameworks directory
         let frameworks_dir = bundle_path.join("Frameworks");
         let frameworks = if isideload_vfs::fs::metadata(&frameworks_dir).is_ok() {
@@ -88,6 +110,7 @@ impl Bundle {
             app_info,
             bundle_dir: bundle_path,
             app_extensions,
+            watch_apps,
             frameworks,
             _libraries: libraries,
         })
@@ -135,6 +158,43 @@ impl Bundle {
         &mut self.app_extensions
     }
 
+    pub fn watch_apps(&self) -> &[Bundle] {
+        &self.watch_apps
+    }
+
+    /// The Watch apps and every extension nested in them, at any depth.
+    pub fn watch_bundles(&self) -> Vec<&Bundle> {
+        let mut bundles: Vec<&Bundle> = self.watch_apps.iter().collect();
+        let mut next = 0;
+        while next < bundles.len() {
+            let bundle = bundles[next];
+            bundles.extend(&bundle.app_extensions);
+            next += 1;
+        }
+        bundles
+    }
+
+    /// Mutable visit of the same bundles as [`Self::watch_bundles`].
+    pub fn try_for_each_watch_bundle_mut(
+        &mut self,
+        visit: &mut impl FnMut(&mut Bundle) -> Result<(), Report>,
+    ) -> Result<(), Report> {
+        fn walk(
+            bundle: &mut Bundle,
+            visit: &mut impl FnMut(&mut Bundle) -> Result<(), Report>,
+        ) -> Result<(), Report> {
+            visit(bundle)?;
+            for extension in &mut bundle.app_extensions {
+                walk(extension, visit)?;
+            }
+            Ok(())
+        }
+        for watch_app in &mut self.watch_apps {
+            walk(watch_app, visit)?;
+        }
+        Ok(())
+    }
+
     pub fn frameworks(&self) -> &[Bundle] {
         &self.frameworks
     }
@@ -166,6 +226,7 @@ impl Bundle {
             app_info: Dictionary::new(),
             bundle_dir: dylib_path,
             app_extensions: Vec::new(),
+            watch_apps: Vec::new(),
             frameworks: Vec::new(),
             _libraries: Vec::new(),
         }
@@ -180,6 +241,11 @@ impl Bundle {
 
     fn collect_nested_bundles_into(&self, bundles: &mut Vec<Bundle>) {
         for bundle in &self.app_extensions {
+            bundles.push(bundle.clone());
+            bundle.collect_nested_bundles_into(bundles);
+        }
+
+        for bundle in &self.watch_apps {
             bundles.push(bundle.clone());
             bundle.collect_nested_bundles_into(bundles);
         }

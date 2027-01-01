@@ -2329,11 +2329,12 @@ $("btn-all").onclick = () => {
 };
 function updateExtensionSummary() {
   if (!pendingInstall) return;
-  const selected = Array.from($("extension-list").querySelectorAll("input[type=checkbox]"))
-    .filter(input => input.checked).length;
+  const ticked = Array.from($("extension-list").querySelectorAll("input[type=checkbox]"))
+    .filter(input => input.checked);
+  const appIds = ticked.reduce((sum, input) => sum + Number(input.dataset.appIds || 1), 1);
   const template = t("Up to {count} App IDs ({extensions} extensions)");
-  $("extension-summary").textContent = template.replace("{count}", String(selected + 1))
-    .replace("{extensions}", String(selected));
+  $("extension-summary").textContent = template.replace("{count}", String(appIds))
+    .replace("{extensions}", String(ticked.length));
 }
 function showExtensionOptions(info) {
   pendingInstall = info;
@@ -2346,6 +2347,7 @@ function showExtensionOptions(info) {
     input.type = "checkbox";
     input.checked = true;
     input.value = ext.bundle_id;
+    input.dataset.appIds = String(ext.app_ids || 1);
     input.onchange = updateExtensionSummary;
     const label = document.createElement("label");
     label.className = "ext-option";
@@ -2353,7 +2355,7 @@ function showExtensionOptions(info) {
     const title = document.createElement("strong");
     title.textContent = ext.name || ext.bundle_id;
     const id = document.createElement("small");
-    id.textContent = ext.bundle_id;
+    id.textContent = ext.watch_app ? t("Apple Watch") + " · " + ext.bundle_id : ext.bundle_id;
     text.append(title, id);
     label.append(input, text);
     list.append(label);

@@ -363,7 +363,7 @@ async fn cmd_renew(
     // Dopo un rinnovo i profili vecchi restano sul telefono: per ogni bundle vale quello che
     // scade più tardi, e si rinnova una volta sola (altrimenti ogni giro rifarebbe il rinnovo
     // finché il profilo vecchio non scade).
-    let latest = profile::latest_by_bundle(mine);
+    let latest = profile::latest_by_bundle(mine.iter().copied());
     let bundles: Vec<&str> = latest
         .iter()
         .filter_map(|p| p.bundle_id.as_deref())
@@ -393,7 +393,7 @@ async fn cmd_renew(
         match phone::with_timeout(
             "Installed app lookup",
             std::time::Duration::from_secs(30),
-            link.installed_app_ids(),
+            link.installed_apps(),
         )
         .await
         {
@@ -440,10 +440,10 @@ async fn cmd_renew(
             // apps, may carry a trailing ".{team}" in their Apple App ID.
             let host_id = profile::profile_app_id(root, &team_id);
             let member_id = profile::profile_app_id(bundle, &team_id);
-            if !apps.contains(root)
-                && !apps.contains(host_id)
-                && !apps.contains(bundle)
-                && !apps.contains(member_id)
+            if !apps.contains_key(root)
+                && !apps.contains_key(host_id)
+                && !apps.contains_key(bundle)
+                && !apps.contains_key(member_id)
             {
                 say(&format!("   {bundle}: host app not installed, skipping"));
                 continue;
@@ -468,6 +468,18 @@ async fn cmd_renew(
         say("Nothing to renew: skipping Apple sign-in.");
         return Ok(());
     }
+    // Installed entitlements help spot capabilities a new profile would lose (best effort).
+    let installed = match installed {
+        None if !installed_only => phone::with_timeout(
+            "Installed app lookup",
+            std::time::Duration::from_secs(30),
+            link.installed_apps(),
+        )
+        .await
+        .map_err(|err| say(&format!("WARNING: installed-app lookup failed: {err}")))
+        .ok(),
+        other => other,
+    };
     let auto_register = web::load_auto_renew(dir).auto_register_app_ids;
 
     say("Signing in to Apple...");
@@ -483,8 +495,9 @@ async fn cmd_renew(
 
     let mut done = 0;
     let mut missing_app_ids = Vec::new();
+    let mut missing_entitlements = Vec::new();
     for (bundle, days) in due {
-        let app = match apple::app_id_action(&ids, bundle, available_quantity) {
+        let mut app = match apple::app_id_action(&ids, bundle, available_quantity) {
             apple::AppIdAction::Present => ids
                 .iter()
                 .find(|app| app.identifier == bundle)
@@ -545,25 +558,61 @@ async fn cmd_renew(
             "   {bundle}: expires in {days} days, downloading a new profile..."
         ));
         let new = apple::download_profile(&mut sess, &team, &app).await?;
-        say(&crate::tr!(
-            format!(
-                "      nuovo profilo valido fino al {}",
-                new.date_expire.to_xml_format()
-            ),
-            format!(
-                "      new profile valid until {}",
-                new.date_expire.to_xml_format()
+        let (mut bytes, mut expected) = verify_download(new, &team_id, bundle, say)?;
+        let mut required =
+            profile::required_entitlements(bundle, &mine, installed.as_ref(), &team_id);
+        let missing = required.missing_from(&expected.entitlements);
+        if !missing.is_empty() {
+            say(&crate::tr!(
+                format!("      nel nuovo profilo manca {missing}: ripristino sull'App ID..."),
+                format!("      new profile lacks {missing}: restoring it on the App ID...")
+            ));
+            // Assignment replaces the App ID's groups: keep the ones it already has.
+            required.app_groups.extend(expected.entitlements.app_groups.iter().cloned());
+            let needed = profile::RequiredEntitlements {
+                app_groups: required.app_groups.clone(),
+                increased_memory_limit: missing.increased_memory_limit,
+            };
+            let restored = async {
+                apple::restore_entitlements(&mut sess, &team, &mut app, &needed).await?;
+                let new = apple::download_profile(&mut sess, &team, &app).await?;
+                verify_download(new, &team_id, bundle, say)
+            }
+            .await;
+            let failure = match restored {
+                Ok(download) => {
+                    (bytes, expected) = download;
+                    let still = required.missing_from(&expected.entitlements);
+                    (!still.is_empty()).then(|| still.to_string())
+                }
+                // Reports span several lines, but only the first one reaches the final error.
+                Err(err) => {
+                    let err = err.split_whitespace().collect::<Vec<_>>().join(" ");
+                    Some(format!("{missing} ({err})"))
+                }
+            };
+            // An old profile can list something the app no longer uses: if Apple will not
+            // restore it, that must not stop the renewal.
+            let enough = profile::installed_entitlements(
+                bundle,
+                &mine,
+                installed.as_ref(),
+                &team_id,
             )
-        ));
-        let bytes: Vec<u8> = new.encoded_profile.into();
-        let expected =
-            profile::parse(&bytes).ok_or("Downloaded provisioning profile cannot be verified.")?;
-        if expected.team_id.as_deref() != Some(team_id.as_str())
-            || expected.bundle_id.as_deref() != Some(bundle)
-        {
-            return Err(
-                "Downloaded provisioning profile does not match the requested team and app.".into(),
-            );
+            .is_some_and(|used| used.missing_from(&expected.entitlements).is_empty());
+            if let Some(what) = failure.as_ref().filter(|_| enough) {
+                say(&crate::tr!(
+                    format!("      AVVISO: non ripristinato {what}. L'app installata non lo usa: si continua"),
+                    format!("      WARNING: not restored: {what}. The installed app does not use it: continuing")
+                ));
+            } else if let Some(what) = failure {
+                say(&crate::tr!(
+                    format!("   {bundle}: profilo non installato, manca {what}"),
+                    format!("   {bundle}: profile not installed, missing {what}")
+                ));
+                missing_entitlements.push(format!("{bundle}: {what}"));
+                continue;
+            }
         }
         let mut first_link = Some(link);
         let completion = renewal_wait::await_install(
@@ -613,20 +662,64 @@ async fn cmd_renew(
             say(&profile_line(p));
         }
     }
-    renewal_completion(&missing_app_ids, done)
+    renewal_completion(&missing_app_ids, &missing_entitlements, done)
+}
+
+/// Checks that a downloaded profile is for the requested team and app.
+fn verify_download(
+    new: isideload::dev::app_ids::Profile,
+    team_id: &str,
+    bundle: &str,
+    say: &mut dyn FnMut(&str),
+) -> Result<(Vec<u8>, profile::PhoneProfile), String> {
+    say(&crate::tr!(
+        format!(
+            "      nuovo profilo valido fino al {}",
+            new.date_expire.to_xml_format()
+        ),
+        format!(
+            "      new profile valid until {}",
+            new.date_expire.to_xml_format()
+        )
+    ));
+    let bytes: Vec<u8> = new.encoded_profile.into();
+    let expected =
+        profile::parse(&bytes).ok_or("Downloaded provisioning profile cannot be verified.")?;
+    if expected.team_id.as_deref() != Some(team_id)
+        || expected.bundle_id.as_deref() != Some(bundle)
+    {
+        return Err(
+            "Downloaded provisioning profile does not match the requested team and app.".into(),
+        );
+    }
+    Ok((bytes, expected))
 }
 
 /// A skipped due profile is still an incomplete renewal, even if other apps
 /// succeeded. Keep processing known IDs, then propagate failure to CLI/web
 /// callers so scheduled retries and the final failure notification still run.
-fn renewal_completion(missing_app_ids: &[&str], renewed: usize) -> Result<(), String> {
-    if missing_app_ids.is_empty() {
+fn renewal_completion(
+    missing_app_ids: &[&str],
+    missing_entitlements: &[String],
+    renewed: usize,
+) -> Result<(), String> {
+    let mut errors = Vec::new();
+    if !missing_app_ids.is_empty() {
+        errors.push(format!(
+            "Renewal incomplete: {} due profile(s) have no matching App ID on Apple; {} renewed. Missing: {}",
+            missing_app_ids.len(), renewed, missing_app_ids.join(", ")
+        ));
+    }
+    if !missing_entitlements.is_empty() {
+        errors.push(format!(
+            "Renewal incomplete: {} due profile(s) lack required entitlements and were not installed; {} renewed. Affected: {}",
+            missing_entitlements.len(), renewed, missing_entitlements.join(", ")
+        ));
+    }
+    if errors.is_empty() {
         return Ok(());
     }
-    Err(format!(
-        "Renewal incomplete: {} due profile(s) have no matching App ID on Apple; {} renewed. Missing: {}",
-        missing_app_ids.len(), renewed, missing_app_ids.join(", ")
-    ))
+    Err(errors.join(" "))
 }
 
 /// Toglie dal telefono il profilo con questo UUID, dopo averne salvato e riletto una copia in
@@ -1134,20 +1227,32 @@ mod cli_tests {
     #[test]
     fn missing_due_app_ids_cannot_report_success() {
         let missing = ["com.example.app.TEAM", "com.example.app.TEAM.extension"];
-        let error = super::renewal_completion(&missing, 0).unwrap_err();
+        let error = super::renewal_completion(&missing, &[], 0).unwrap_err();
         assert!(error.contains("2 due profile(s)"));
         assert!(error.contains("0 renewed"));
         for bundle in missing {
             assert!(error.contains(bundle));
         }
-        let partial = super::renewal_completion(&missing[..1], 2).unwrap_err();
+        let partial = super::renewal_completion(&missing[..1], &[], 2).unwrap_err();
         assert!(partial.contains("2 renewed"));
     }
 
     #[test]
     fn successful_and_no_op_renewals_remain_successful() {
-        assert!(super::renewal_completion(&[], 0).is_ok());
-        assert!(super::renewal_completion(&[], 3).is_ok());
+        assert!(super::renewal_completion(&[], &[], 0).is_ok());
+        assert!(super::renewal_completion(&[], &[], 3).is_ok());
+    }
+
+    #[test]
+    fn profiles_without_required_entitlements_cannot_report_success() {
+        let affected = ["com.example.a".to_string()];
+        let error = super::renewal_completion(&[], &affected, 1).unwrap_err();
+        assert!(error.contains("1 renewed"));
+        assert!(error.contains("com.example.a"));
+        let both =
+            super::renewal_completion(&["com.example.b"], &affected, 0).unwrap_err();
+        assert!(both.contains("no matching App ID"));
+        assert!(both.contains("com.example.a") && both.contains("com.example.b"));
     }
 
     #[test]

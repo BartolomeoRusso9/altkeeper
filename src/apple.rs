@@ -13,6 +13,7 @@ use isideload::{
         grandslam::{CLIENT_BUNDLE_ID, CLIENT_INFO, CLIENT_SERIAL_NUMBER, CLIENT_USER_AGENT},
     },
     dev::{
+        app_groups::AppGroupsApi,
         app_ids::{AppId, AppIdsApi, Profile},
         developer_session::DeveloperSession,
         device_type::DeveloperDeviceType,
@@ -27,6 +28,7 @@ use isideload::{
 use serde::{Deserialize, Serialize};
 
 use crate::phone::dbg;
+use crate::profile::RequiredEntitlements;
 
 const ACCOUNT_FILE: &str = "account.json";
 const STATE_DIR: &str = "state";
@@ -1183,6 +1185,36 @@ pub async fn ensure_app_id(
         .map_err(|e| e.to_string())
 }
 
+/// Re-enables on an App ID what the install flow configures. Assignment replaces the set of
+/// groups at Apple, so `needed.app_groups` must be the complete required set.
+pub async fn restore_entitlements(
+    sess: &mut DeveloperSession,
+    team: &DeveloperTeam,
+    app: &mut AppId,
+    needed: &RequiredEntitlements,
+) -> Result<(), String> {
+    if !needed.app_groups.is_empty() {
+        app.ensure_group_feature(sess, team).await.map_err(|e| e.to_string())?;
+        let mut groups = Vec::new();
+        for identifier in &needed.app_groups {
+            let group = sess
+                .ensure_app_group(team, &app.name, identifier, None)
+                .await
+                .map_err(|e| e.to_string())?;
+            groups.push(group);
+        }
+        sess.assign_app_groups(team, &groups, app, None)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    if needed.increased_memory_limit {
+        sess.add_increased_memory_limit(team, app)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub async fn download_profile(
     sess: &mut DeveloperSession,
     team: &DeveloperTeam,
@@ -1285,13 +1317,14 @@ pub struct SignOptions {
     pub increased_memory_limit: bool,
 }
 
-/// Firma un IPA per il team configurato, registrando l'iPhone se necessario.
+/// Firma un IPA per il team configurato, registrando l'iPhone (e gli Apple Watch) se necessario.
 pub async fn sign_ipa(
     mut sess: DeveloperSession,
     account: &Account,
     team: DeveloperTeam,
     device_name: &str,
     udid: &str,
+    watch_udids: &[String],
     ipa: &Path,
     selected_extensions: Option<&[String]>,
     display_name: Option<&str>,
@@ -1318,6 +1351,24 @@ pub async fn sign_ipa(
                 format!("iPhone registration failed: {e}")
             )
         })?;
+    // Prima della firma, così i profili scaricati includono anche gli Apple Watch.
+    for watch_udid in watch_udids {
+        sess.ensure_device_registered(
+            &team,
+            &format!("{device_name} Watch"),
+            watch_udid,
+            DeveloperDeviceType::Ios,
+        )
+        .await
+        .map_err(|e| {
+            // L'UDID non deve finire nel log.
+            let e = e.to_string().replace(watch_udid.as_str(), "<UDID>");
+            crate::tr!(
+                format!("registrazione Apple Watch non riuscita: {e}. Per installare solo l'app iPhone, deseleziona l'app Watch."),
+                format!("Apple Watch registration failed: {e}. To install only the iPhone app, untick the Watch app.")
+            )
+        })?;
+    }
 
     let revoke_cert_setting = if options.revoke_existing_certificates {
         Some("1".to_string())

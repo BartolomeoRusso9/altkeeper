@@ -64,6 +64,11 @@ Usa `--bundle <bundle-id>` per scegliere un'app. `--force` ignora la normale sog
 Con `--installed-only` puoi richiedere un controllo riuscito delle app installate anche durante un
 rinnovo CLI forzato. Per tutte le opzioni esegui `altkeeper renew --help`.
 
+Il rinnovo ripristina anche gli App Groups e il limite di memoria aumentato su un App ID quando il
+nuovo profilo non ha ciò che avevano i profili precedenti o l'app installata. Se non ci riesce, il
+nuovo profilo non viene installato e il rinnovo risulta incompleto. Se non si riescono a leggere le
+app installate, AltKeeper scrive un avviso e confronta solo con i profili precedenti.
+
 ### Registra automaticamente gli App ID mancanti
 
 L'opzione **Registra automaticamente gli App ID mancanti** della pagina web è disattivata per

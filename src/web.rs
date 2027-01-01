@@ -34,6 +34,11 @@ const INDEX_HTML: &str = include_str!("web/index.html");
 const APPLE_TOUCH_ICON: &[u8] = include_bytes!("web/apple-touch-icon.png");
 const FAVICON_32: &[u8] = include_bytes!("web/favicon-32.png");
 const RENEW_LOG: &str = "renew.log";
+/// How much of `renew.log` the dashboard reads on every poll: the file only ever grows.
+const HISTORY_TAIL_BYTES: u64 = 256 * 1024;
+/// Apple words -20970 as a wrong password, but sends it when it refuses the client.
+const SIGN_IN_REJECTED: &str = "Apple rejected the sign-in request (-20970). Your password may be \
+    correct: update AltKeeper, then try once more.";
 const AUTO_RENEW_CONFIG: &str = "state/auto-renew.json";
 const DISCORD_WEBHOOK_FILE: &str = "state/discord-webhook";
 const TELEGRAM_CONFIG_FILE: &str = "state/telegram-bot.json";
@@ -416,6 +421,7 @@ fn retryable_renew_error(err: &str) -> bool {
         "429",
         "apple id sign-in",
         "apple id login",
+        "-20970",
     ]
     .iter()
     .any(|part| lower.contains(part))
@@ -1152,7 +1158,11 @@ async fn state(State(app): State<Arc<App>>) -> Json<Value> {
     // Se i dati sul telefono sono vecchi, si riguarda in background senza far aspettare la pagina.
     let stale = {
         let g = app.lock();
-        pairing && !g.snapshot.checking && g.snapshot.checked_at.is_none_or(|t| now() - t > 60)
+        // Looking for an unreachable iPhone is slow and keeps other actions waiting.
+        let max_age = if g.snapshot.reachable == Some(false) { 300 } else { 60 };
+        pairing
+            && !g.snapshot.checking
+            && g.snapshot.checked_at.is_none_or(|t| now().saturating_sub(t) > max_age)
     };
     if stale {
         if let Some(guard) = try_busy(&app) {
@@ -1161,7 +1171,7 @@ async fn state(State(app): State<Arc<App>>) -> Json<Value> {
         }
     }
 
-    let history = std::fs::read_to_string(app.dir.join(RENEW_LOG))
+    let history = read_tail(&app.dir.join(RENEW_LOG), HISTORY_TAIL_BYTES)
         .map(|t| parse_history(&t, 6))
         .unwrap_or_default();
     // Copy the view and release its mutex before reading the schedule. Never
@@ -1506,6 +1516,10 @@ async fn run_pair_usb(app: Arc<App>, output: PathBuf) {
         Err(error) => app.push_line(&format!("Error: {error}")),
     }
     let mut g = app.lock();
+    if result.is_ok() {
+        // Look for the iPhone again now, without waiting for the unreachable interval.
+        g.snapshot.checked_at = None;
+    }
     g.job.running = false;
     g.job.ok = Some(result.is_ok());
 }
@@ -2405,9 +2419,15 @@ async fn inspect_install(
         .map(|ext| {
             json!({
                 "bundle_id": ext.bundle_id, "name": ext.name,
+                "watch_app": ext.watch_app, "app_ids": ext.app_ids,
             })
         })
         .collect::<Vec<_>>();
+    let max_app_ids = 1 + manifest
+        .extensions
+        .iter()
+        .map(|ext| ext.app_ids)
+        .sum::<usize>();
     let mut pending = app.pending_ipa.lock().unwrap_or_else(|e| e.into_inner());
     *pending = Some(PendingIpa {
         upload: uploaded,
@@ -2423,7 +2443,7 @@ async fn inspect_install(
         Json(json!({
             "needs_selection": true, "token": token, "extensions": preview,
             "app_name": manifest.name, "bundle_id": manifest.bundle_id,
-            "max_app_ids": 1 + preview.len(),
+            "max_app_ids": max_app_ids,
         })),
     )
 }
@@ -2800,6 +2820,10 @@ async fn run_renew(
     .await;
     let ok = result.is_ok();
     let error = result.as_ref().err().map(|err| short_error(err));
+    // The short text can cut off the cause: check the full one too.
+    let retryable = result.as_ref().err().is_none_or(|err| {
+        retryable_renew_error(err) && retryable_renew_error(&short_error(err))
+    });
     if let Some(err) = &error {
         app.push_line(&format!("Error: {err}"));
     }
@@ -2824,7 +2848,7 @@ async fn run_renew(
         } else {
             let err = error.as_deref().unwrap_or("Unknown renewal error");
             updated.last_error = Some(err.to_owned());
-            if updated.enabled && updated.retry_count < MAX_RETRIES && retryable_renew_error(err) {
+            if updated.enabled && updated.retry_count < MAX_RETRIES && retryable {
                 updated.retry_at = Some(now() + RETRY_SECONDS);
                 retry_message = Some(format!(
                     "Automatic retry {}/{} in 30 minutes.",
@@ -3245,6 +3269,16 @@ fn install_identity_taken(
     installed.contains(raw_id) || installed.contains(signed_id)
 }
 
+/// Whether a Watch app will be signed: no selection means everything is kept.
+fn keeps_watch_app(
+    extensions: &[isideload::sideload::application::IpaExtensionInfo],
+    selected: Option<&[String]>,
+) -> bool {
+    extensions
+        .iter()
+        .any(|ext| ext.watch_app && selected.is_none_or(|ids| ids.contains(&ext.bundle_id)))
+}
+
 async fn install_ipa(
     app: &Arc<App>,
     upload: &UploadedIpa,
@@ -3276,8 +3310,19 @@ async fn install_ipa(
         (raw, signed)
     });
 
+    let has_watch_app = match isideload::sideload::application::inspect_ipa(&upload.0) {
+        Ok(manifest) => keeps_watch_app(&manifest.extensions, selected_extensions),
+        Err(e) => {
+            app.push_line(&format!(
+                "Warning: cannot check the IPA for an Apple Watch app: {e}"
+            ));
+            false
+        }
+    };
+
     app.push_line("Connecting to the iPhone to read its device identity…");
 
+    let mut watch_udids = Vec::new();
     let (device_name, udid, _version) = {
         let _work = crate::altserver::phone_lock();
 
@@ -3292,6 +3337,23 @@ async fn install_ipa(
             .await?;
             if install_identity_taken(&installed, raw, signed) {
                 return Err(format!("Cannot customize an installed app ({signed}). Choose a different Bundle ID for a separate new install."));
+            }
+        }
+        if has_watch_app {
+            let watches = phone::with_timeout(
+                "Paired Apple Watch lookup",
+                std::time::Duration::from_secs(20),
+                link.paired_watches(),
+            )
+            .await;
+            match watches {
+                Ok(udids) if !udids.is_empty() => watch_udids = udids,
+                result => {
+                    let reason = result.err().map(|e| format!(" ({e})")).unwrap_or_default();
+                    app.push_line(&format!(
+                        "Warning: no paired Apple Watch could be read{reason}. The iPhone app may still install, but the Watch app won't run on a Watch; untick it to leave it out."
+                    ));
+                }
             }
         }
         link.device_identity()
@@ -3309,6 +3371,7 @@ async fn install_ipa(
         team,
         &device_name,
         &udid,
+        &watch_udids,
         &upload.0,
         selected_extensions,
         identity.and_then(|i| i.display_name.as_deref()),
@@ -3567,6 +3630,9 @@ fn short_error(err: &str) -> String {
         .or_else(|| trimmed.strip_prefix("Apple ID sign-in failed:"))
     {
         let e = err.to_lowercase();
+        if e.contains("-20970") {
+            return SIGN_IN_REJECTED.into();
+        }
         if e.contains("-20101") || e.contains("entered incorrectly") {
             return "Incorrect Apple ID or password.".into();
         }
@@ -3696,6 +3762,9 @@ fn english_job_line(line: &str) -> String {
 /// Dall'errore lungo del login prende la frase utile, e traduce i casi più comuni.
 fn short_apple_error(err: &str) -> String {
     let e = err.to_lowercase();
+    if e.contains("-20970") {
+        return SIGN_IN_REJECTED.into();
+    }
     if e.contains("-20101") || e.contains("entered incorrectly") {
         return "Incorrect Apple ID or password.".into();
     }
@@ -3714,6 +3783,21 @@ fn short_apple_error(err: &str) -> String {
         .chars()
         .take(240)
         .collect()
+}
+
+/// Reads at most the last `max` bytes of a text file, starting from a whole line.
+fn read_tail(path: &Path, max: u64) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let start = file.metadata()?.len().saturating_sub(max);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(max).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(match text.split_once('\n') {
+        Some((_, rest)) if start > 0 => rest.to_string(),
+        _ => text.into_owned(),
+    })
 }
 
 /// Ultimi giri di `renew.log`, dal più recente. Legge sia le righe del cron sia quelle scritte
@@ -4176,8 +4260,30 @@ mod tests {
         assert_eq!(updates["com.example.c"]["status"], "partial");
         assert_eq!(updates["com.example.c"]["total"], 2);
         assert!(!updates.contains_key("com.example.d"));
-        let error = crate::renewal_completion(&["com.example.b"], 2).unwrap_err();
+        let error = crate::renewal_completion(&["com.example.b"], &[], 2).unwrap_err();
         assert!(retryable_renew_error(&error));
+        // The cause of a failed restore decides whether to sign in again.
+        let failed = |cause: &str| {
+            let affected = [format!("com.example.b: com.example.groups ({cause})")];
+            crate::renewal_completion(&[], &affected, 2).unwrap_err()
+        };
+        assert!(!retryable_renew_error(&failed("HTTP status 429 Too Many Requests")));
+        assert!(retryable_renew_error(&failed("connection reset")));
+    }
+
+    #[test]
+    fn a_watch_app_is_looked_up_only_when_it_is_kept() {
+        let entry = |bundle_id: &str, watch_app| isideload::sideload::application::IpaExtensionInfo {
+            bundle_id: bundle_id.into(),
+            name: bundle_id.into(),
+            watch_app,
+            app_ids: 1,
+        };
+        let entries = [entry("a.widget", false), entry("a.watch", true)];
+        assert!(keeps_watch_app(&entries, None));
+        assert!(keeps_watch_app(&entries, Some(&["a.watch".to_string()])));
+        assert!(!keeps_watch_app(&entries, Some(&["a.widget".to_string()])));
+        assert!(!keeps_watch_app(&entries[..1], None));
     }
 
     #[test]
@@ -4393,6 +4499,7 @@ mod tests {
             expires: Some(plist::Date::from(
                 SystemTime::now() + Duration::from_secs(days * 86_400 + 3_600),
             )),
+            entitlements: Default::default(),
         }
     }
 
@@ -4576,10 +4683,26 @@ mod tests {
     }
 
     #[test]
+    fn read_tail_keeps_only_whole_recent_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("renew.log");
+        assert!(super::read_tail(&path, 10).is_err());
+        std::fs::write(&path, "first\nsecond\nthird\n").unwrap();
+        assert_eq!(super::read_tail(&path, 100).unwrap(), "first\nsecond\nthird\n");
+        assert_eq!(super::read_tail(&path, 9).unwrap(), "third\n");
+    }
+
+    #[test]
     fn errori_di_apple_in_parole_semplici() {
         let lungo = "login Apple ID non riuscito: \n ● Failed to log in\n ● GrandSlam error\n \
                      ● Auth error -20101: Your account information was entered incorrectly.";
         assert_eq!(short_apple_error(lungo), "Incorrect Apple ID or password.");
+        // Same wording from Apple, but -20970 is not about the password (#54).
+        let rejected = lungo.replace("-20101", "-20970");
+        assert!(short_apple_error(&rejected).contains("-20970"));
+        assert!(short_error(&rejected).contains("-20970"));
+        assert!(!short_error(&rejected).contains("Incorrect"));
+        assert!(!super::retryable_renew_error(&short_error(&rejected)));
         assert!(
             short_apple_error("HTTP status client error (429 Too Many Requests)")
                 .contains("rate-limiting")
