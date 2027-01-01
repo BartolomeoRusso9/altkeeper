@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.3
 
 ### Security
 - **AltServer listener running out of memory**: any device on the local network could open unlimited
