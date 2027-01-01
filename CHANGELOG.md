@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1
+
+### Fixed
+- **Apple ID sign-in failing with `-20970`** "Your account information was entered incorrectly",
+  even with the right password (#54). AltKeeper now uses the same app name, bundle ID and serial
+  number as the current isideload. Thanks to @Maiikoo (#55). The saved Anisette identity is replaced
+  once after the update. **Apple may ask for a verification code again**: sign in once from the
+  dashboard, because automatic renewals cannot answer it.
+
 ## 0.7.0
 
 ### Added
