@@ -48,7 +48,9 @@ private vulnerability reporting, follow [SECURITY.md](../../SECURITY.md).
 ## Network exposure
 
 - **AltServer TCP 49500:** no authentication, like AltServer itself. Do not expose it outside a
-  trusted LAN or VPN.
+  trusted LAN or VPN. Open connections and memory are limited: apps sent by AltStore can use at most
+  half of the memory of the container (on Linux), up to 1 GB. Raise the container's memory limit if
+  a large app is refused with "invalid app size".
 - **Web dashboard TCP 8787:** use `ALTKEEPER_WEB_PIN` on a non-loopback bind. It has no HTTPS; keep
   it on a trusted network.
 - **Anisette listener:** has no authentication or TLS, and the dashboard PIN does not protect it.

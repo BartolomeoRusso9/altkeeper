@@ -49,7 +49,9 @@ vulnerabilità in privato, segui [SECURITY.md](../../SECURITY.md).
 ## Esposizione in rete
 
 - **AltServer TCP 49500:** non ha autenticazione, come AltServer stesso. Non esporlo fuori da una
-  LAN o VPN fidata.
+  LAN o VPN fidata. Connessioni aperte e memoria sono limitate: le app inviate da AltStore possono
+  usare al massimo metà della memoria del container (su Linux), fino a 1 GB. Se un'app grande viene
+  rifiutata con "dimensione dell'app non valida", aumenta il limite di memoria del container.
 - **Pagina web TCP 8787:** usa `ALTKEEPER_WEB_PIN` con bind non locale. Non usa HTTPS: mantienila su
   una rete fidata.
 - **Listener Anisette:** non ha autenticazione né TLS e il PIN web non lo protegge. Associalo solo

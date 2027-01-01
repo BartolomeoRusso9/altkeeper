@@ -20,16 +20,18 @@
 //! Ogni connessione gira in un thread con un runtime suo (il collegamento al telefono non è
 //! `Send`) e una richiesta alla volta.
 
-use std::net::{SocketAddr, TcpListener};
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::{apple, phone, profile, PAIRING_FILE};
 
@@ -53,10 +55,21 @@ fn profile_dir() -> std::path::PathBuf {
 
 const SERVICE_TYPE: &str = "_altserver._tcp.local.";
 const MAX_JSON: usize = 4 * 1024 * 1024;
-/// L'IPA si tiene in memoria: oltre questa soglia si rifiuta.
-const MAX_IPA: u64 = 1024 * 1024 * 1024;
+/// Above this size a message is handled one at a time: once parsed, JSON can take many times
+/// its length in memory.
+const LARGE_JSON: usize = 64 * 1024;
+const MIB: u64 = 1024 * 1024;
+/// IPAs are kept in memory: this is the most all uploads may take together. It is less where
+/// there is little memory, see `upload_budget`.
+const MAX_IPA: u64 = 1024 * MIB;
+/// The port has no login, so open connections are limited. The limit for one address is
+/// generous: behind Docker's NAT every phone can show up with the same one.
+const MAX_CONNECTIONS: usize = 32;
+const MAX_CONNECTIONS_PER_PEER: usize = 16;
 const IO_TIMEOUT: Duration = Duration::from_secs(120);
 const IPA_TIMEOUT: Duration = Duration::from_secs(600);
+/// A client in the middle of sending something may not stop for longer than this.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 // Codici di `ALTServerError` (Shared/Categories/NSError+ALTServerError.h).
 const ERR_DEVICE_NOT_FOUND: i32 = 3;
@@ -86,6 +99,92 @@ static SERVICE_FULLNAME: std::sync::OnceLock<String> = std::sync::OnceLock::new(
 #[derive(Clone)]
 struct Ctx {
     phone: Option<SocketAddr>,
+    limits: Arc<Limits>,
+}
+
+/// What all connections share, so that clients without a login cannot exhaust the process.
+struct Limits {
+    /// Open connections of each address.
+    connections: Mutex<HashMap<IpAddr, usize>>,
+    /// One permit: a single message above `LARGE_JSON` at a time.
+    large_json: Semaphore,
+    /// One permit for each MiB of IPA in memory.
+    uploads: Semaphore,
+    uploads_mib: u32,
+}
+
+impl Limits {
+    fn new(uploads_mib: u32) -> Arc<Self> {
+        Arc::new(Self {
+            connections: Mutex::default(),
+            large_json: Semaphore::new(1),
+            uploads: Semaphore::new(uploads_mib as usize),
+            uploads_mib,
+        })
+    }
+
+    /// Counts a new connection until the returned value is dropped; `None` if there are too many.
+    fn connect(self: &Arc<Self>, peer: IpAddr) -> Option<Connection> {
+        let mut open = self.connections.lock().unwrap_or_else(|e| e.into_inner());
+        if open.values().sum::<usize>() >= MAX_CONNECTIONS
+            || open
+                .get(&peer)
+                .is_some_and(|n| *n >= MAX_CONNECTIONS_PER_PEER)
+        {
+            return None;
+        }
+        *open.entry(peer).or_default() += 1;
+        Some(Connection {
+            limits: self.clone(),
+            peer,
+        })
+    }
+}
+
+struct Connection {
+    limits: Arc<Limits>,
+    peer: IpAddr,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let mut open = self
+            .limits
+            .connections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = open.get_mut(&self.peer) {
+            *n -= 1;
+            if *n == 0 {
+                open.remove(&self.peer);
+            }
+        }
+    }
+}
+
+/// MiB of IPA that may be in memory: half of what the process can use, at most `MAX_IPA`.
+fn upload_budget(memory: Option<u64>) -> u32 {
+    let bytes = memory.map_or(MAX_IPA, |m| (m / 2).min(MAX_IPA));
+    (bytes / MIB).max(1) as u32
+}
+
+/// Memory of the container or of the machine, where Linux says it; `None` elsewhere.
+fn memory_limit() -> Option<u64> {
+    let read = |path: &str| std::fs::read_to_string(path).ok();
+    let cgroup = [
+        "/sys/fs/cgroup/memory.max",
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    ]
+    .into_iter()
+    .filter_map(|path| read(path)?.trim().parse::<u64>().ok());
+    let total = read("/proc/meminfo").and_then(|text| mem_total(&text));
+    cgroup.chain(total).min()
+}
+
+fn mem_total(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    let kib = line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()?;
+    Some(kib * 1024)
 }
 
 fn log(msg: &str) {
@@ -121,17 +220,29 @@ pub fn start(port: u16, phone: Option<SocketAddr>) -> Result<u16, String> {
         format!("listening on port {port}, serverID {}...", &id[..8])
     ));
 
+    let limits = Limits::new(upload_budget(memory_limit()));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
-            let ctx = Ctx { phone };
+            let Ok(peer) = stream.peer_addr() else {
+                continue;
+            };
+            let Some(connection) = limits.connect(peer.ip()) else {
+                log(&crate::tr!(
+                    format!("{peer}: rifiutato, troppe connessioni aperte"),
+                    format!("{peer}: refused, too many open connections")
+                ));
+                continue;
+            };
+            let ctx = Ctx {
+                phone,
+                limits: limits.clone(),
+            };
             let _ = std::thread::Builder::new()
                 .stack_size(16 * 1024 * 1024)
                 .spawn(move || {
-                    let peer = stream
-                        .peer_addr()
-                        .map(|a| a.to_string())
-                        .unwrap_or_default();
+                    let _connection = connection;
+                    let peer = peer.to_string();
                     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()
@@ -252,7 +363,11 @@ pub fn stop() {
 // ---------------------------------------------------------------------------------------------
 
 /// Legge un messaggio: `None` se l'altro ha chiuso tra un messaggio e l'altro.
-async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8>>, String> {
+/// A large message comes with a permit, to keep for as long as its content is in memory.
+async fn read_frame<'a, R: AsyncRead + Unpin>(
+    r: &mut R,
+    large_json: &'a Semaphore,
+) -> Result<Option<(Vec<u8>, Option<SemaphorePermit<'a>>)>, String> {
     let mut len = [0u8; 4];
     match tokio::time::timeout(IO_TIMEOUT, r.read_exact(&mut len)).await {
         Err(_) => {
@@ -282,8 +397,23 @@ async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8>>, 
             format!("invalid message length: {n}")
         ));
     }
+    let permit = if n as usize > LARGE_JSON {
+        let permit = tokio::time::timeout(IO_TIMEOUT, large_json.acquire())
+            .await
+            .map_err(|_| {
+                crate::tr!(
+                    "troppi messaggi grandi in attesa",
+                    "too many large messages waiting"
+                )
+                .to_string()
+            })?
+            .map_err(|e| e.to_string())?;
+        Some(permit)
+    } else {
+        None
+    };
     let mut body = vec![0u8; n as usize];
-    tokio::time::timeout(IO_TIMEOUT, r.read_exact(&mut body))
+    tokio::time::timeout(STALL_TIMEOUT, r.read_exact(&mut body))
         .await
         .map_err(|_| {
             crate::tr!(
@@ -293,7 +423,7 @@ async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8>>, 
             .to_string()
         })?
         .map_err(|e| e.to_string())?;
-    Ok(Some(body))
+    Ok(Some((body, permit)))
 }
 
 async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, v: &Value) -> Result<(), String> {
@@ -329,7 +459,7 @@ async fn handle_connection(stream: TcpStream, ctx: Ctx, peer: &str) {
     ));
 
     loop {
-        let frame = match read_frame(&mut rd).await {
+        let (frame, large) = match read_frame(&mut rd, &ctx.limits.large_json).await {
             Ok(Some(f)) => f,
             Ok(None) => break,
             Err(e) => {
@@ -344,6 +474,7 @@ async fn handle_connection(stream: TcpStream, ctx: Ctx, peer: &str) {
                 break;
             }
         };
+        drop(frame);
         let id = req["identifier"].as_str().unwrap_or("").to_string();
         log(&format!("{peer}: {id}"));
 
@@ -358,7 +489,10 @@ async fn handle_connection(stream: TcpStream, ctx: Ctx, peer: &str) {
                 Box::pin(enable_unsigned_code_execution(&ctx, &req)).await
             }
             "PrepareAppRequest" => {
-                match Box::pin(receive_and_install(&mut rd, &wr, &ctx, &req)).await {
+                // An upload takes minutes: the message must not stay in memory meanwhile.
+                let size = req["contentSize"].as_u64().unwrap_or(0);
+                drop((req, large));
+                match Box::pin(receive_and_install(&mut rd, &wr, &ctx, size)).await {
                     Ok(()) => progress(1.0),
                     Err(code) => error(code),
                 }
@@ -712,35 +846,49 @@ async fn receive_and_install(
     rd: &mut tokio::net::tcp::OwnedReadHalf,
     wr: &Rc<tokio::sync::Mutex<OwnedWriteHalf>>,
     ctx: &Ctx,
-    req: &Value,
+    size: u64,
 ) -> Result<(), i32> {
-    let size = req["contentSize"].as_u64().unwrap_or(0);
-    if size == 0 || size > MAX_IPA {
+    let limits = &ctx.limits;
+    let max_mib = limits.uploads_mib;
+    if size == 0 || size > u64::from(max_mib) * MIB {
         log(&crate::tr!(
-            format!("dimensione dell'app non valida: {size}"),
-            format!("invalid app size: {size}")
+            format!("dimensione dell'app non valida: {size} byte (massimo {max_mib} MB, in base alla memoria)"),
+            format!("invalid app size: {size} bytes (at most {max_mib} MB, depending on memory)")
         ));
         return Err(ERR_INVALID_REQUEST);
     }
+    // Reserved before allocating, and kept until the app is installed.
+    let mib = size.div_ceil(MIB) as u32;
+    let Ok(Ok(_memory)) = tokio::time::timeout(IPA_TIMEOUT, limits.uploads.acquire_many(mib)).await
+    else {
+        log(crate::tr!(
+            "troppe app in arrivo insieme: memoria non disponibile",
+            "too many apps arriving at once: no memory available"
+        ));
+        return Err(ERR_INVALID_REQUEST);
+    };
     log(&crate::tr!(
         format!("attendo l'app da AltStore: {size} byte"),
         format!("waiting for app from AltStore: {size} bytes")
     ));
-    let mut ipa = vec![0u8; size as usize];
-    let mut got = 0usize;
+    // Not zeroed: only the bytes that really arrive take up memory.
+    let mut ipa = Vec::with_capacity(size as usize);
+    let mut body = (&mut *rd).take(size);
     let mut last_log = std::time::Instant::now();
     let deadline = tokio::time::Instant::now() + IPA_TIMEOUT;
-    while got < ipa.len() {
-        match tokio::time::timeout_at(deadline, rd.read(&mut ipa[got..])).await {
+    while (ipa.len() as u64) < size {
+        let wait = deadline.min(tokio::time::Instant::now() + STALL_TIMEOUT);
+        match tokio::time::timeout_at(wait, body.read_buf(&mut ipa)).await {
             Ok(Ok(0)) => {
+                let got = ipa.len();
                 log(&crate::tr!(
                     format!("AltStore ha chiuso la connessione dopo {got} di {size} byte"),
                     format!("AltStore disconnected after {got} of {size} bytes")
                 ));
                 return Err(ERR_INVALID_REQUEST);
             }
-            Ok(Ok(n)) => {
-                got += n;
+            Ok(Ok(_)) => {
+                let got = ipa.len();
                 if last_log.elapsed() >= Duration::from_secs(5) {
                     log(&crate::tr!(
                         format!("app in arrivo: {got} di {size} byte"),
@@ -750,6 +898,7 @@ async fn receive_and_install(
                 }
             }
             Ok(Err(e)) => {
+                let got = ipa.len();
                 log(&crate::tr!(
                     format!("errore leggendo l'app dopo {got} di {size} byte: {e}"),
                     format!("error receiving app after {got} of {size} bytes: {e}")
@@ -757,6 +906,7 @@ async fn receive_and_install(
                 return Err(ERR_INVALID_REQUEST);
             }
             Err(_) => {
+                let got = ipa.len();
                 log(&crate::tr!(
                     format!("app non ricevuta per intero: {got} di {size} byte"),
                     format!("app not fully received: {got} of {size} bytes")
@@ -771,8 +921,11 @@ async fn receive_and_install(
     ));
 
     // Il messaggio successivo deve essere BeginInstallationRequest.
-    let next = match read_frame(rd).await {
-        Ok(Some(f)) => serde_json::from_slice::<Value>(&f).unwrap_or(Value::Null),
+    let (next, large) = match read_frame(rd, &limits.large_json).await {
+        Ok(Some((f, large))) => (
+            serde_json::from_slice::<Value>(&f).unwrap_or(Value::Null),
+            large,
+        ),
         _ => return Err(ERR_INVALID_REQUEST),
     };
     if next["identifier"] != "BeginInstallationRequest" {
@@ -790,6 +943,7 @@ async fn receive_and_install(
             )
         ));
     }
+    drop((next, large));
     // Un IPA è uno zip.
     if !ipa.starts_with(b"PK") {
         log(crate::tr!(
@@ -832,6 +986,169 @@ async fn receive_and_install(
 mod tests {
     use super::*;
     use tokio::io::duplex;
+
+    fn ctx() -> Ctx {
+        Ctx {
+            phone: None,
+            limits: Limits::new(upload_budget(None)),
+        }
+    }
+
+    async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8>>, String> {
+        let large_json = Semaphore::new(1);
+        let frame = super::read_frame(r, &large_json).await?;
+        Ok(frame.map(|(body, _)| body))
+    }
+
+    #[test]
+    fn connections_are_limited_and_given_back() {
+        let limits = Limits::new(1);
+        let peer = |n| IpAddr::from([192, 0, 2, n]);
+        let connect =
+            |n, count| -> Vec<_> { (0..count).filter_map(|_| limits.connect(peer(n))).collect() };
+        let first = connect(1, MAX_CONNECTIONS_PER_PEER + 1);
+        assert_eq!(first.len(), MAX_CONNECTIONS_PER_PEER);
+        // One address cannot take every place.
+        let second = connect(2, MAX_CONNECTIONS);
+        assert_eq!(first.len() + second.len(), MAX_CONNECTIONS);
+        assert!(limits.connect(peer(3)).is_none());
+        drop(first);
+        assert!(limits.connect(peer(3)).is_some());
+        drop(second);
+        assert!(limits.connections.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn upload_memory_depends_on_the_machine() {
+        assert_eq!(upload_budget(None), 1024);
+        assert_eq!(upload_budget(Some(u64::MAX)), 1024);
+        assert_eq!(upload_budget(Some(256 * MIB)), 128);
+        assert_eq!(upload_budget(Some(0)), 1);
+        assert_eq!(
+            mem_total("MemFree: 1 kB\nMemTotal:        2048 kB\n"),
+            Some(2 * MIB)
+        );
+        assert_eq!(mem_total("nothing"), None);
+    }
+
+    /// Serves one connection with these limits, and returns the client side.
+    async fn connected(limits: &Arc<Limits>) -> (TcpStream, impl std::future::Future<Output = ()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let ctx = Ctx {
+            phone: None,
+            limits: limits.clone(),
+        };
+        (client, async move {
+            handle_connection(server, ctx, "test").await;
+        })
+    }
+
+    fn prepare(size: u64) -> Vec<u8> {
+        frame(json!({"version": 1, "identifier": "PrepareAppRequest", "contentSize": size}))
+    }
+
+    async fn error_code(client: &mut TcpStream) -> i64 {
+        let reply = read_frame(client).await.unwrap().unwrap();
+        serde_json::from_slice::<Value>(&reply).unwrap()["errorCode"]
+            .as_i64()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn uploads_share_the_memory_and_give_it_back() {
+        let limits = Limits::new(3);
+        let (mut big, server) = connected(&limits).await;
+        let talk = async {
+            big.write_all(&prepare(3 * MIB + 1)).await.unwrap();
+            assert_eq!(error_code(&mut big).await, ERR_INVALID_REQUEST as i64);
+            drop(big);
+        };
+        tokio::join!(server, talk);
+
+        let (mut a, server_a) = connected(&limits).await;
+        let (mut b, server_b) = connected(&limits).await;
+        let talk = async {
+            a.write_all(&prepare(2 * MIB)).await.unwrap();
+            while limits.uploads.available_permits() != 1 {
+                tokio::task::yield_now().await;
+            }
+            // The second one does not fit: it waits, without taking memory.
+            b.write_all(&prepare(2 * MIB)).await.unwrap();
+            let waiting = tokio::time::timeout(Duration::from_millis(200), b.readable());
+            assert!(waiting.await.is_err());
+            drop(a);
+            // Its turn comes as soon as the first one goes away.
+            while limits.uploads.available_permits() != 1 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            b.write_all(&vec![b'x'; 2 * MIB as usize]).await.unwrap();
+            b.write_all(&frame(json!({"identifier": "BeginInstallationRequest"})))
+                .await
+                .unwrap();
+            assert_eq!(error_code(&mut b).await, ERR_INVALID_APP as i64);
+            drop(b);
+        };
+        tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(server_a, server_b, talk)
+        })
+        .await
+        .unwrap();
+        assert_eq!(limits.uploads.available_permits(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_stalled_upload_ends_early() {
+        let limits = Limits::new(4);
+        let (mut client, server) = connected(&limits).await;
+        let talk = async {
+            client.write_all(&prepare(4 * MIB)).await.unwrap();
+            client.write_all(b"PK").await.unwrap();
+            while limits.uploads.available_permits() != 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // Only now: the clock would run ahead of data still on its way.
+            tokio::time::pause();
+            let started = tokio::time::Instant::now();
+            // No timeout of its own here: only the server's may end the wait.
+            let mut reply = [0u8; 4];
+            client.read_exact(&mut reply).await.unwrap();
+            assert!(started.elapsed() < IPA_TIMEOUT / 2);
+            drop(client);
+        };
+        tokio::join!(server, talk);
+        assert_eq!(limits.uploads.available_permits(), 4);
+    }
+
+    #[tokio::test]
+    async fn large_messages_are_handled_one_at_a_time() {
+        let large_json = Semaphore::new(1);
+        let big = frame(json!({"padding": "x".repeat(LARGE_JSON)}));
+        let small = frame(json!({"a": 1}));
+        let mut first = big.as_slice();
+        let (_, permit) = super::read_frame(&mut first, &large_json)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(permit.is_some());
+
+        let mut second = big.as_slice();
+        let mut waiting = Box::pin(super::read_frame(&mut second, &large_json));
+        let short = Duration::from_millis(50);
+        assert!(tokio::time::timeout(short, &mut waiting).await.is_err());
+        // Ordinary requests are not held up.
+        let mut other = small.as_slice();
+        let (_, none) = super::read_frame(&mut other, &large_json)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(none.is_none());
+        drop(permit);
+        assert!(waiting.await.unwrap().is_some());
+    }
 
     #[test]
     fn valida_target_jit() {
@@ -922,7 +1239,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = async {
             let (s, _) = listener.accept().await.unwrap();
-            handle_connection(s, Ctx { phone: None }, "test").await;
+            handle_connection(s, ctx(), "test").await;
         };
         let client = async {
             let mut s = TcpStream::connect(addr).await.unwrap();
@@ -1025,7 +1342,7 @@ mod tests {
                     loop {
                         let (s, _) = listener.accept().await.unwrap();
                         tokio::task::spawn_local(async move {
-                            handle_connection(s, Ctx { phone: None }, "t").await;
+                            handle_connection(s, ctx(), "t").await;
                         });
                     }
                 });
