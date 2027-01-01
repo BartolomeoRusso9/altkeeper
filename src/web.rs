@@ -34,6 +34,8 @@ const INDEX_HTML: &str = include_str!("web/index.html");
 const APPLE_TOUCH_ICON: &[u8] = include_bytes!("web/apple-touch-icon.png");
 const FAVICON_32: &[u8] = include_bytes!("web/favicon-32.png");
 const RENEW_LOG: &str = "renew.log";
+/// How much of `renew.log` the dashboard reads on every poll: the file only ever grows.
+const HISTORY_TAIL_BYTES: u64 = 256 * 1024;
 const AUTO_RENEW_CONFIG: &str = "state/auto-renew.json";
 const DISCORD_WEBHOOK_FILE: &str = "state/discord-webhook";
 const TELEGRAM_CONFIG_FILE: &str = "state/telegram-bot.json";
@@ -1152,7 +1154,11 @@ async fn state(State(app): State<Arc<App>>) -> Json<Value> {
     // Se i dati sul telefono sono vecchi, si riguarda in background senza far aspettare la pagina.
     let stale = {
         let g = app.lock();
-        pairing && !g.snapshot.checking && g.snapshot.checked_at.is_none_or(|t| now() - t > 60)
+        // Looking for an unreachable iPhone is slow and keeps other actions waiting.
+        let max_age = if g.snapshot.reachable == Some(false) { 300 } else { 60 };
+        pairing
+            && !g.snapshot.checking
+            && g.snapshot.checked_at.is_none_or(|t| now().saturating_sub(t) > max_age)
     };
     if stale {
         if let Some(guard) = try_busy(&app) {
@@ -1161,7 +1167,7 @@ async fn state(State(app): State<Arc<App>>) -> Json<Value> {
         }
     }
 
-    let history = std::fs::read_to_string(app.dir.join(RENEW_LOG))
+    let history = read_tail(&app.dir.join(RENEW_LOG), HISTORY_TAIL_BYTES)
         .map(|t| parse_history(&t, 6))
         .unwrap_or_default();
     // Copy the view and release its mutex before reading the schedule. Never
@@ -1506,6 +1512,10 @@ async fn run_pair_usb(app: Arc<App>, output: PathBuf) {
         Err(error) => app.push_line(&format!("Error: {error}")),
     }
     let mut g = app.lock();
+    if result.is_ok() {
+        // Look for the iPhone again now, without waiting for the unreachable interval.
+        g.snapshot.checked_at = None;
+    }
     g.job.running = false;
     g.job.ok = Some(result.is_ok());
 }
@@ -3716,6 +3726,21 @@ fn short_apple_error(err: &str) -> String {
         .collect()
 }
 
+/// Reads at most the last `max` bytes of a text file, starting from a whole line.
+fn read_tail(path: &Path, max: u64) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let start = file.metadata()?.len().saturating_sub(max);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(max).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(match text.split_once('\n') {
+        Some((_, rest)) if start > 0 => rest.to_string(),
+        _ => text.into_owned(),
+    })
+}
+
 /// Ultimi giri di `renew.log`, dal più recente. Legge sia le righe del cron sia quelle scritte
 /// dalla pagina: `=== data`, l'output di `renew` e `esito: N`.
 fn parse_history(text: &str, max: usize) -> Vec<Value> {
@@ -4573,6 +4598,16 @@ mod tests {
             short_error("login Apple ID non riuscito: temporary failure"),
             "Apple ID sign-in failed: temporary failure"
         );
+    }
+
+    #[test]
+    fn read_tail_keeps_only_whole_recent_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("renew.log");
+        assert!(super::read_tail(&path, 10).is_err());
+        std::fs::write(&path, "first\nsecond\nthird\n").unwrap();
+        assert_eq!(super::read_tail(&path, 100).unwrap(), "first\nsecond\nthird\n");
+        assert_eq!(super::read_tail(&path, 9).unwrap(), "third\n");
     }
 
     #[test]

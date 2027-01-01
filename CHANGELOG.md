@@ -8,6 +8,9 @@
   @SamuelDSR's fork.
 - **AltServer not starting when Bonjour is unavailable**, for example in a container without
   multicast. It now logs the problem and keeps running. Ported from @ethanbanker's fork.
+- **Dashboard slowing down over time**: it reads only the end of `renew.log` instead of the whole
+  file on every refresh, and checks an unreachable iPhone every 5 minutes instead of every minute.
+  Ported from @ethanbanker's fork.
 
 ## 0.7.1
 
