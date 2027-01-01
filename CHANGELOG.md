@@ -13,6 +13,8 @@
   Ported from @ethanbanker's fork.
 - **SMS verification failing with HTTP 412** when Apple picks a different trusted phone number from
   the one requested. Ported from @hbq0405's altkeeper-zh.
+- **`-20970` shown as "Incorrect Apple ID or password"**: the dashboard now says that Apple rejected
+  the request and that the password may be correct (#54). Ported from @hbq0405's altkeeper-zh.
 
 ## 0.7.1
 

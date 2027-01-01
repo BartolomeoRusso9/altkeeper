@@ -36,6 +36,9 @@ const FAVICON_32: &[u8] = include_bytes!("web/favicon-32.png");
 const RENEW_LOG: &str = "renew.log";
 /// How much of `renew.log` the dashboard reads on every poll: the file only ever grows.
 const HISTORY_TAIL_BYTES: u64 = 256 * 1024;
+/// Apple words -20970 as a wrong password, but sends it when it refuses the client.
+const SIGN_IN_REJECTED: &str = "Apple rejected the sign-in request (-20970). Your password may be \
+    correct: update AltKeeper, then try once more.";
 const AUTO_RENEW_CONFIG: &str = "state/auto-renew.json";
 const DISCORD_WEBHOOK_FILE: &str = "state/discord-webhook";
 const TELEGRAM_CONFIG_FILE: &str = "state/telegram-bot.json";
@@ -418,6 +421,7 @@ fn retryable_renew_error(err: &str) -> bool {
         "429",
         "apple id sign-in",
         "apple id login",
+        "-20970",
     ]
     .iter()
     .any(|part| lower.contains(part))
@@ -3577,6 +3581,9 @@ fn short_error(err: &str) -> String {
         .or_else(|| trimmed.strip_prefix("Apple ID sign-in failed:"))
     {
         let e = err.to_lowercase();
+        if e.contains("-20970") {
+            return SIGN_IN_REJECTED.into();
+        }
         if e.contains("-20101") || e.contains("entered incorrectly") {
             return "Incorrect Apple ID or password.".into();
         }
@@ -3706,6 +3713,9 @@ fn english_job_line(line: &str) -> String {
 /// Dall'errore lungo del login prende la frase utile, e traduce i casi più comuni.
 fn short_apple_error(err: &str) -> String {
     let e = err.to_lowercase();
+    if e.contains("-20970") {
+        return SIGN_IN_REJECTED.into();
+    }
     if e.contains("-20101") || e.contains("entered incorrectly") {
         return "Incorrect Apple ID or password.".into();
     }
@@ -4615,6 +4625,12 @@ mod tests {
         let lungo = "login Apple ID non riuscito: \n ● Failed to log in\n ● GrandSlam error\n \
                      ● Auth error -20101: Your account information was entered incorrectly.";
         assert_eq!(short_apple_error(lungo), "Incorrect Apple ID or password.");
+        // Same wording from Apple, but -20970 is not about the password (#54).
+        let rejected = lungo.replace("-20101", "-20970");
+        assert!(short_apple_error(&rejected).contains("-20970"));
+        assert!(short_error(&rejected).contains("-20970"));
+        assert!(!short_error(&rejected).contains("Incorrect"));
+        assert!(!super::retryable_renew_error(&short_error(&rejected)));
         assert!(
             short_apple_error("HTTP status client error (429 Too Many Requests)")
                 .contains("rate-limiting")
