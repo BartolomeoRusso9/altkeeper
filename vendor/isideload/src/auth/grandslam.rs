@@ -28,9 +28,9 @@ const URL_BAG: &str = "https://gsa.apple.com/grandslam/GsService2/lookup";
 pub const CLIENT_INFO: &str =
     "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
 pub const CLIENT_USER_AGENT: &str = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
-pub const CLIENT_SERIAL_NUMBER: &str = "C02000000000";
-pub const CLIENT_APP_NAME: &str = "Xcode";
-pub const CLIENT_BUNDLE_ID: &str = "com.apple.dt.Xcode";
+pub const CLIENT_SERIAL_NUMBER: &str = "C02000010000";
+pub const CLIENT_APP_NAME: &str = "isideload";
+pub const CLIENT_BUNDLE_ID: &str = "me.nabdev.isideload";
 
 /// Con ALTKEEPER_DEBUG (o la vecchia ALTREFRESH_DEBUG) impostata, stampa su stderr come risponde Apple a ogni richiesta:
 /// stato, versione HTTP, intestazioni e, se è un errore, il corpo. Mai il corpo di una richiesta
@@ -416,8 +416,8 @@ mod tests {
                 ("X-Mme-Client-Info", CLIENT_INFO),
                 ("User-Agent", CLIENT_USER_AGENT),
                 ("X-Apple-I-SRL-NO", CLIENT_SERIAL_NUMBER),
-                ("X-Apple-Client-App-Name", "Xcode"),
-                ("X-Apple-I-Client-Bundle-Id", "com.apple.dt.Xcode"),
+                ("X-Apple-Client-App-Name", "isideload"),
+                ("X-Apple-I-Client-Bundle-Id", "me.nabdev.isideload"),
                 ("X-Apple-App-Info", "com.apple.gs.xcode.auth"),
             ] {
                 assert_eq!(headers.get(name).unwrap(), expected, "{name}");
