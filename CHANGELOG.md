@@ -11,6 +11,8 @@
 - **Dashboard slowing down over time**: it reads only the end of `renew.log` instead of the whole
   file on every refresh, and checks an unreachable iPhone every 5 minutes instead of every minute.
   Ported from @ethanbanker's fork.
+- **SMS verification failing with HTTP 412** when Apple picks a different trusted phone number from
+  the one requested. Ported from @hbq0405's altkeeper-zh.
 
 ## 0.7.1
 

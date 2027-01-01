@@ -90,7 +90,7 @@ pub struct SMSTwoFactorError {
 #[derive(Debug)]
 enum SmsSendOutcome {
     Sent,
-    ActiveChallenge,
+    ActiveChallenge(u32),
     ServiceError(SMSTwoFactorError),
     /// Apple refused the SMS send with HTTP 403 and an empty body: the SMS channel is
     /// blocked for this account and the caller should use the trusted-device flow.
@@ -263,9 +263,17 @@ impl AppleAccount {
                 }
                 LoginState::NeedsSMS2FA(id) => {
                     self.update_trusted_numbers().await;
+                    let effective_id =
+                        Self::resolve_sms_number_id(self.trusted_phone_numbers.as_deref(), id);
+                    if effective_id != id {
+                        info!(
+                            "Requested SMS number id {} not in trusted list; using trusted number id {}",
+                            id, effective_id
+                        );
+                    }
                     info!("SMS 2FA required");
                     self.login_state = self
-                        .send_sms_2fa(id)
+                        .send_sms_2fa(effective_id)
                         .await
                         .context("Failed to complete SMS 2FA")?;
                 }
@@ -498,12 +506,21 @@ impl AppleAccount {
                 .context("Failed to read SMS 2FA response text")?
         };
 
+        let mut verified_id = id;
         match Self::classify_sms_send_response(status.as_u16(), &text, id)? {
             SmsSendOutcome::Sent => {
                 info!("SMS 2FA request sent");
             }
-            SmsSendOutcome::ActiveChallenge => {
-                info!("SMS 2FA challenge already active, proceeding to verification");
+            SmsSendOutcome::ActiveChallenge(active_id) => {
+                if active_id != id {
+                    info!(
+                        "SMS 2FA challenge active for trusted number id {} (requested {}); proceeding to verification",
+                        active_id, id
+                    );
+                } else {
+                    info!("SMS 2FA challenge already active, proceeding to verification");
+                }
+                verified_id = active_id;
             }
             SmsSendOutcome::Blocked => {
                 warn!("SMS 2FA send blocked (HTTP 403, empty body); falling back to trusted-device 2FA");
@@ -534,7 +551,7 @@ impl AppleAccount {
             }
         }
 
-        Ok(LoginState::NeedsSMS2FAVerification(id))
+        Ok(LoginState::NeedsSMS2FAVerification(verified_id))
     }
 
     async fn verify_sms_2fa(&mut self, code: String, id: u32) -> Result<LoginState, Report> {
@@ -591,10 +608,19 @@ impl AppleAccount {
         Ok(LoginState::NeedsLogin)
     }
 
+    fn resolve_sms_number_id(trusted_numbers: Option<&[TrustedNumber]>, requested_id: u32) -> u32 {
+        if let Some(numbers) = trusted_numbers {
+            if !numbers.is_empty() && !numbers.iter().any(|n| n.id == requested_id) {
+                return numbers[0].id;
+            }
+        }
+        requested_id
+    }
+
     fn classify_sms_send_response(
         status: u16,
         text: &str,
-        requested_number_id: u32,
+        _requested_number_id: u32,
     ) -> Result<SmsSendOutcome, Report> {
         if (200..300).contains(&status) {
             return Ok(SmsSendOutcome::Sent);
@@ -609,18 +635,19 @@ impl AppleAccount {
             && challenge.mode == "sms"
             && challenge.challenge_type == "verification"
             && challenge.authentication_type == "hsa2"
-            && challenge.trusted_phone_number.id == requested_number_id
             && challenge
                 .trusted_phone_numbers
                 .iter()
-                .any(|number| number.id == requested_number_id)
+                .any(|number| number.id == challenge.trusted_phone_number.id)
             && challenge.security_code.length == 6
             && !challenge.security_code.too_many_codes_sent
             && !challenge.security_code.too_many_codes_validated
             && !challenge.security_code.security_code_locked
             && !challenge.security_code.security_code_cooldown
         {
-            return Ok(SmsSendOutcome::ActiveChallenge);
+            return Ok(SmsSendOutcome::ActiveChallenge(
+                challenge.trusted_phone_number.id,
+            ));
         }
 
         if status == 403 && text.trim().is_empty() {
@@ -1220,12 +1247,83 @@ mod tests {
     fn matching_active_sms_challenge_is_preserved() {
         let body = serde_json::json!({
             "mode": "sms", "type": "verification", "authenticationType": "hsa2",
-            "trustedPhoneNumber": {"id": 1, "numberWithDialCode": "+1", "lastTwoDigits": "01", "pushMode": "sms"}, "trustedPhoneNumbers": [{"id": 1, "numberWithDialCode": "+1", "lastTwoDigits": "01", "pushMode": "sms"}],
+            "trustedPhoneNumber": {"id": 1, "numberWithDialCode": "+1", "lastTwoDigits": "01", "pushMode": "sms"},
+            "trustedPhoneNumbers": [{"id": 1, "numberWithDialCode": "+1", "lastTwoDigits": "01", "pushMode": "sms"}],
             "securityCode": {"length": 6, "tooManyCodesSent": false,
                 "tooManyCodesValidated": false, "securityCodeLocked": false,
                 "securityCodeCooldown": false}
         }).to_string();
-        assert!(matches!(AppleAccount::classify_sms_send_response(412, &body, 1), Ok(SmsSendOutcome::ActiveChallenge)));
-        assert!(AppleAccount::classify_sms_send_response(412, &body, 2).is_err());
+        assert!(matches!(
+            AppleAccount::classify_sms_send_response(412, &body, 1),
+            Ok(SmsSendOutcome::ActiveChallenge(1))
+        ));
+
+        let mismatched = serde_json::json!({
+            "mode": "sms", "type": "verification", "authenticationType": "hsa2",
+            "trustedPhoneNumber": {"id": 99, "numberWithDialCode": "+1", "lastTwoDigits": "99", "pushMode": "sms"},
+            "trustedPhoneNumbers": [{"id": 1, "numberWithDialCode": "+1", "lastTwoDigits": "01", "pushMode": "sms"}],
+            "securityCode": {"length": 6, "tooManyCodesSent": false,
+                "tooManyCodesValidated": false, "securityCodeLocked": false,
+                "securityCodeCooldown": false}
+        }).to_string();
+        assert!(AppleAccount::classify_sms_send_response(412, &mismatched, 1).is_err());
+    }
+
+    #[test]
+    fn active_sms_challenge_accepts_apple_selected_trusted_number_id_on_412() {
+        let body = serde_json::json!({
+            "mode": "sms",
+            "type": "verification",
+            "authenticationType": "hsa2",
+            "trustedPhoneNumber": {
+                "id": 2,
+                "numberWithDialCode": "+1 (•••) •••-••88",
+                "lastTwoDigits": "88",
+                "pushMode": "sms"
+            },
+            "trustedPhoneNumbers": [{
+                "id": 2,
+                "numberWithDialCode": "+1 (•••) •••-••88",
+                "lastTwoDigits": "88",
+                "pushMode": "sms"
+            }],
+            "securityCode": {
+                "length": 6,
+                "tooManyCodesSent": false,
+                "tooManyCodesValidated": false,
+                "securityCodeLocked": false,
+                "securityCodeCooldown": false
+            }
+        }).to_string();
+        assert!(matches!(
+            AppleAccount::classify_sms_send_response(412, &body, 1),
+            Ok(SmsSendOutcome::ActiveChallenge(2))
+        ));
+    }
+
+    #[test]
+    fn resolve_sms_number_id_falls_back_to_first_trusted_number() {
+        let only_id_2 = vec![TrustedNumber {
+            id: 2,
+            number_with_dial_code: "+1 (•••) •••-••88".to_string(),
+            last_two_digits: "88".to_string(),
+            push_mode: "sms".to_string(),
+        }];
+        assert_eq!(AppleAccount::resolve_sms_number_id(Some(&only_id_2), 1), 2);
+        assert_eq!(AppleAccount::resolve_sms_number_id(Some(&only_id_2), 2), 2);
+
+        let multi = vec![
+            only_id_2[0].clone(),
+            TrustedNumber {
+                id: 3,
+                number_with_dial_code: "+1 (•••) •••-••99".to_string(),
+                last_two_digits: "99".to_string(),
+                push_mode: "sms".to_string(),
+            },
+        ];
+        assert_eq!(AppleAccount::resolve_sms_number_id(Some(&multi), 3), 3);
+        assert_eq!(AppleAccount::resolve_sms_number_id(Some(&multi), 1), 2);
+        assert_eq!(AppleAccount::resolve_sms_number_id(None, 1), 1);
+        assert_eq!(AppleAccount::resolve_sms_number_id(Some(&[]), 1), 1);
     }
 }
