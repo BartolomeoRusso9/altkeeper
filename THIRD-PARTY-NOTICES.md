@@ -41,4 +41,14 @@ AltKeeper includes a copy of [`isideload`](https://github.com/nab138/isideload) 
 `vendor/isideload/`, under the MIT license, which is retained in `vendor/isideload/LICENSE`.
 AltKeeper's local copy changes two behaviours: sign-in falls back to trusted-device 2FA when Apple
 rejects the SMS request with an empty HTTP 403, and, when sideloading AltStore itself, the original
-bundle ID is written to Info.plist as `ALTBundleIdentifier`.
+bundle ID is written to Info.plist as `ALTBundleIdentifier`. It also re-identifies, provisions and
+lists the Apple Watch apps in an app's `Watch/` folder.
+
+## apple-codesign-quick (LGPL-2.1-or-later)
+
+AltKeeper includes a copy of `apple-codesign-quick` (version 0.1.0, from
+[Dadoum/apple-crates](https://github.com/Dadoum/apple-crates)) in `vendor/apple-codesign-quick/`,
+under the GNU Lesser General Public License, version 2.1 or later. The license text is in
+`vendor/apple-codesign-quick/LICENSE`. AltKeeper's local copy changes one behaviour
+(`src/bundle.rs`, with a test): bundles in an app's `Watch/` folder are signed as nested bundles,
+like those in `Frameworks/` and `PlugIns/`.

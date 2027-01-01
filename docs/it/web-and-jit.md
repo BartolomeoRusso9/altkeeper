@@ -39,6 +39,16 @@ selezionata di default (e applicata anche al vecchio endpoint `/api/install`).
 L'opzione JIT facoltativa prova ad avviare l'app installata e ad abilitare il JIT. Se l'attivazione
 fallisce, l'app resta installata e il log segnala l'errore.
 
+## App per Apple Watch
+
+Un IPA che contiene un'app per Watch la elenca tra le estensioni, contrassegnata **Apple Watch**.
+Togli la spunta per rimuoverla prima della firma. Se la tieni, AltKeeper registra sul tuo team di
+sviluppo il Watch abbinato all'iPhone e firma anche l'app Watch e le sue estensioni. Ognuna usa un
+App ID (gli account gratuiti ne hanno 10).
+
+La funzione non è ancora verificata su un Apple Watch reale. Non è verificato nemmeno che i profili
+Watch rinnovati arrivino all'orologio: se l'app Watch non si apre più, reinstalla l'IPA.
+
 ## Sources
 
 Come AltStore, la pagina può aggiungere delle sources: un URL `https://` a un JSON nel formato delle

@@ -2,6 +2,12 @@
 
 ## 0.7.2
 
+### Added
+- **Apple Watch apps** embedded in an IPA are now re-identified, provisioned and signed together
+  with the iPhone app (#52), and can be left out in the extension selection. The Watch app and each
+  of its extensions use one App ID each (free accounts get 10). Not yet verified on a real Apple
+  Watch.
+
 ### Fixed
 - **Some IPAs failing to install with `0xe8008017`**: restrictive folder permissions stored in the
   IPA were passed on to the iPhone. Folders and files now get standard permissions. Ported from

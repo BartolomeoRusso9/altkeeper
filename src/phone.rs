@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use idevice::{
+    companion_proxy::CompanionProxy,
     core_device_proxy::CoreDeviceProxy,
     debug_proxy::DebugProxyClient,
     dvt::{
@@ -330,6 +331,31 @@ impl PhoneLink {
             }
         };
         Ok(apps)
+    }
+
+    /// UDIDs of the Apple Watches paired with this iPhone.
+    pub async fn paired_watches(&mut self) -> Result<Vec<String>, String> {
+        match self {
+            Self::Legacy { provider, .. }
+            | Self::Rsd {
+                usb: Some(provider),
+                ..
+            } => {
+                let mut client = CompanionProxy::connect(provider).await.map_err(dbg)?;
+                client.get_device_registry().await.map_err(dbg)
+            }
+            Self::Rsd {
+                adapter,
+                hs,
+                usb: None,
+                ..
+            } => {
+                let mut client = CompanionProxy::connect_rsd(adapter, hs)
+                    .await
+                    .map_err(dbg)?;
+                client.get_device_registry().await.map_err(dbg)
+            }
+        }
     }
 
     pub async fn install_profile(&mut self, profile: Vec<u8>) -> Result<(), String> {

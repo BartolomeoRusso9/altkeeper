@@ -2419,9 +2419,15 @@ async fn inspect_install(
         .map(|ext| {
             json!({
                 "bundle_id": ext.bundle_id, "name": ext.name,
+                "watch_app": ext.watch_app, "app_ids": ext.app_ids,
             })
         })
         .collect::<Vec<_>>();
+    let max_app_ids = 1 + manifest
+        .extensions
+        .iter()
+        .map(|ext| ext.app_ids)
+        .sum::<usize>();
     let mut pending = app.pending_ipa.lock().unwrap_or_else(|e| e.into_inner());
     *pending = Some(PendingIpa {
         upload: uploaded,
@@ -2437,7 +2443,7 @@ async fn inspect_install(
         Json(json!({
             "needs_selection": true, "token": token, "extensions": preview,
             "app_name": manifest.name, "bundle_id": manifest.bundle_id,
-            "max_app_ids": 1 + preview.len(),
+            "max_app_ids": max_app_ids,
         })),
     )
 }
@@ -3259,6 +3265,16 @@ fn install_identity_taken(
     installed.contains(raw_id) || installed.contains(signed_id)
 }
 
+/// Whether a Watch app will be signed: no selection means everything is kept.
+fn keeps_watch_app(
+    extensions: &[isideload::sideload::application::IpaExtensionInfo],
+    selected: Option<&[String]>,
+) -> bool {
+    extensions
+        .iter()
+        .any(|ext| ext.watch_app && selected.is_none_or(|ids| ids.contains(&ext.bundle_id)))
+}
+
 async fn install_ipa(
     app: &Arc<App>,
     upload: &UploadedIpa,
@@ -3290,8 +3306,19 @@ async fn install_ipa(
         (raw, signed)
     });
 
+    let has_watch_app = match isideload::sideload::application::inspect_ipa(&upload.0) {
+        Ok(manifest) => keeps_watch_app(&manifest.extensions, selected_extensions),
+        Err(e) => {
+            app.push_line(&format!(
+                "Warning: cannot check the IPA for an Apple Watch app: {e}"
+            ));
+            false
+        }
+    };
+
     app.push_line("Connecting to the iPhone to read its device identity…");
 
+    let mut watch_udids = Vec::new();
     let (device_name, udid, _version) = {
         let _work = crate::altserver::phone_lock();
 
@@ -3306,6 +3333,23 @@ async fn install_ipa(
             .await?;
             if install_identity_taken(&installed, raw, signed) {
                 return Err(format!("Cannot customize an installed app ({signed}). Choose a different Bundle ID for a separate new install."));
+            }
+        }
+        if has_watch_app {
+            let watches = phone::with_timeout(
+                "Paired Apple Watch lookup",
+                std::time::Duration::from_secs(20),
+                link.paired_watches(),
+            )
+            .await;
+            match watches {
+                Ok(udids) if !udids.is_empty() => watch_udids = udids,
+                result => {
+                    let reason = result.err().map(|e| format!(" ({e})")).unwrap_or_default();
+                    app.push_line(&format!(
+                        "Warning: no paired Apple Watch could be read{reason}. The iPhone app may still install, but the Watch app won't run on a Watch; untick it to leave it out."
+                    ));
+                }
             }
         }
         link.device_identity()
@@ -3323,6 +3367,7 @@ async fn install_ipa(
         team,
         &device_name,
         &udid,
+        &watch_udids,
         &upload.0,
         selected_extensions,
         identity.and_then(|i| i.display_name.as_deref()),
@@ -4213,6 +4258,21 @@ mod tests {
         assert!(!updates.contains_key("com.example.d"));
         let error = crate::renewal_completion(&["com.example.b"], &[], 2).unwrap_err();
         assert!(retryable_renew_error(&error));
+    }
+
+    #[test]
+    fn a_watch_app_is_looked_up_only_when_it_is_kept() {
+        let entry = |bundle_id: &str, watch_app| isideload::sideload::application::IpaExtensionInfo {
+            bundle_id: bundle_id.into(),
+            name: bundle_id.into(),
+            watch_app,
+            app_ids: 1,
+        };
+        let entries = [entry("a.widget", false), entry("a.watch", true)];
+        assert!(keeps_watch_app(&entries, None));
+        assert!(keeps_watch_app(&entries, Some(&["a.watch".to_string()])));
+        assert!(!keeps_watch_app(&entries, Some(&["a.widget".to_string()])));
+        assert!(!keeps_watch_app(&entries[..1], None));
     }
 
     #[test]

@@ -1317,13 +1317,14 @@ pub struct SignOptions {
     pub increased_memory_limit: bool,
 }
 
-/// Firma un IPA per il team configurato, registrando l'iPhone se necessario.
+/// Firma un IPA per il team configurato, registrando l'iPhone (e gli Apple Watch) se necessario.
 pub async fn sign_ipa(
     mut sess: DeveloperSession,
     account: &Account,
     team: DeveloperTeam,
     device_name: &str,
     udid: &str,
+    watch_udids: &[String],
     ipa: &Path,
     selected_extensions: Option<&[String]>,
     display_name: Option<&str>,
@@ -1350,6 +1351,24 @@ pub async fn sign_ipa(
                 format!("iPhone registration failed: {e}")
             )
         })?;
+    // Prima della firma, così i profili scaricati includono anche gli Apple Watch.
+    for watch_udid in watch_udids {
+        sess.ensure_device_registered(
+            &team,
+            &format!("{device_name} Watch"),
+            watch_udid,
+            DeveloperDeviceType::Ios,
+        )
+        .await
+        .map_err(|e| {
+            // L'UDID non deve finire nel log.
+            let e = e.to_string().replace(watch_udid.as_str(), "<UDID>");
+            crate::tr!(
+                format!("registrazione Apple Watch non riuscita: {e}. Per installare solo l'app iPhone, deseleziona l'app Watch."),
+                format!("Apple Watch registration failed: {e}. To install only the iPhone app, untick the Watch app.")
+            )
+        })?;
+    }
 
     let revoke_cert_setting = if options.revoke_existing_certificates {
         Some("1".to_string())
