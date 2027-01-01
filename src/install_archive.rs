@@ -26,12 +26,14 @@ pub(crate) fn use_archive_on_wifi() -> bool {
         .is_ok_and(|mode| mode.eq_ignore_ascii_case("directory"))
 }
 
+/// Canonical modes, as Xcode archives them. Modes copied from the source IPA (e.g. a 0o555
+/// directory) can stop installd from filling the bundle, which iOS reports as 0xe8008017.
 fn permissions(metadata: &Metadata, directory: bool) -> u32 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = directory;
-        metadata.permissions().mode() & 0o777
+        let executable = metadata.permissions().mode() & 0o111 != 0;
+        if directory || executable { 0o755 } else { 0o644 }
     }
     #[cfg(not(unix))]
     {
@@ -277,6 +279,37 @@ mod tests {
         plist::Value::Dictionary(info)
             .to_file_xml(app.join("Info.plist")).unwrap();
         assert_eq!(signed_bundle_id(&app).unwrap(), "com.example.custom.TEAM1234");
+    }
+
+    /// Regression (0xe8008017): restrictive modes from the source IPA must not reach installd.
+    #[cfg(unix)]
+    #[test]
+    fn archive_uses_canonical_modes() {
+        use std::os::unix::fs::PermissionsExt;
+        let set_mode = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("Demo.app");
+        let content = app.join("Content");
+        fs::create_dir_all(&content).unwrap();
+        fs::write(app.join("Demo"), b"binary").unwrap();
+        set_mode(&app.join("Demo"), 0o700);
+        fs::write(content.join("data"), b"data").unwrap();
+        set_mode(&content.join("data"), 0o400);
+        set_mode(&content, 0o555);
+
+        let archive = prepare_signed_app_archive(&app).unwrap();
+        set_mode(&content, 0o755);
+        let mut zip = zip::ZipArchive::new(File::open(archive.path()).unwrap()).unwrap();
+        for (name, expected) in [
+            ("Payload/Demo.app/Demo", 0o755),
+            ("Payload/Demo.app/Content/", 0o755),
+            ("Payload/Demo.app/Content/data", 0o644),
+        ] {
+            let mode = zip.by_name(name).unwrap().unix_mode().unwrap() & 0o777;
+            assert_eq!(mode, expected, "{name}");
+        }
     }
 
     #[test]

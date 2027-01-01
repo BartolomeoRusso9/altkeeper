@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Some IPAs failing to install with `0xe8008017`**: restrictive folder permissions stored in the
+  IPA were passed on to the iPhone. Folders and files now get standard permissions. Ported from
+  @SamuelDSR's fork.
+
 ## 0.7.1
 
 ### Fixed

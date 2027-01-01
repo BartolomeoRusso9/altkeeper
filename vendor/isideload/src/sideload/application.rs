@@ -24,6 +24,37 @@ use zip::ZipArchive;
 
 static ALT_PAIRING_FILE: &str = "ALTPairingFile.dat";
 
+/// [altkeeper patch] Extract an IPA with usable directory permissions.
+///
+/// zip 9 restores the directory modes stored in the archive (e.g. 0o555 or 0o644). They would
+/// travel into the IPA sent to the iPhone, where installd cannot fill or traverse those
+/// directories and reports 0xe8008017.
+fn extract_ipa(archive_path: &Path, destination: &Path) -> Result<(), Report> {
+    let file = File::open(archive_path).context("Failed to open application archive")?;
+    let mut archive = ZipArchive::new(file).context("Failed to open application archive")?;
+    archive
+        .extract(destination)
+        .context("Failed to extract application archive")?;
+    #[cfg(unix)]
+    normalize_directory_modes(destination)
+        .context("Failed to normalize extracted directory permissions")?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn normalize_directory_modes(root: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    // Parents first: a directory without its x bit cannot be listed.
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755))?;
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            normalize_directory_modes(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 pub struct Application {
     pub bundle: Bundle,
     //pub temp_path: PathBuf,
@@ -230,13 +261,7 @@ impl Application {
             isideload_vfs::fs::create_dir_all(&temp_path)
                 .context("Failed to create temporary directory")?;
 
-            let file = File::open(&path).context("Failed to open application archive")?;
-            let mut archive =
-                ZipArchive::new(file).context("Failed to open application archive")?;
-
-            archive
-                .extract(&temp_path)
-                .context("Failed to extract application archive")?;
+            extract_ipa(&path, &temp_path)?;
 
             let payload_folder = temp_path.join("Payload");
             if isideload_vfs::fs::metadata(&payload_folder).is_ok() && payload_folder.is_dir() {
@@ -659,6 +684,32 @@ impl std::fmt::Display for SpecialApp {
 #[cfg(test)]
 mod tests {
     use super::{ALTSTORE_BUNDLE_ID, Application, altstore_original_id};
+
+    /// Regression (0xe8008017): restrictive directory modes in the IPA must not be restored.
+    #[cfg(unix)]
+    #[test]
+    fn extraction_resets_directory_modes() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("isideload-modes-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let ipa = root.join("Demo.ipa");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&ipa).unwrap());
+        let mode = |mode| zip::write::SimpleFileOptions::default().unix_permissions(mode);
+        zip.add_directory("Payload/Demo.app/", mode(0o555)).unwrap();
+        zip.add_directory("Payload/Demo.app/Content/", mode(0o644)).unwrap();
+        zip.start_file("Payload/Demo.app/Content/data", mode(0o644)).unwrap();
+        std::io::Write::write_all(&mut zip, b"data").unwrap();
+        zip.finish().unwrap();
+
+        let out = root.join("out");
+        super::extract_ipa(&ipa, &out).unwrap();
+        for dir in ["Payload/Demo.app", "Payload/Demo.app/Content"] {
+            let mode = std::fs::metadata(out.join(dir)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755, "{dir}");
+        }
+        assert_eq!(std::fs::read(out.join("Payload/Demo.app/Content/data")).unwrap(), b"data");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn altstore_is_recognised_unsigned_and_already_signed() {
