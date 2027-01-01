@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.2
 
 ### Fixed
 - **Some IPAs failing to install with `0xe8008017`**: restrictive folder permissions stored in the
