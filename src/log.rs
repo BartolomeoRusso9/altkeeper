@@ -10,6 +10,8 @@ use std::sync::Mutex;
 pub const FILE_NAME: &str = "altkeeper.log";
 const MAX_FILE: u64 = 5 * 1024 * 1024;
 const MAX_LINES: usize = 2000;
+/// Lines can contain text received from the network, and the last ones stay in memory.
+const MAX_MESSAGE: usize = 4096;
 
 struct Sink {
     path: Option<PathBuf>,
@@ -87,7 +89,12 @@ pub fn init(dir: &Path) {
 }
 
 pub fn stamp(now: chrono::DateTime<chrono::Local>, msg: &str) -> String {
-    format!("[{}] {msg}", now.format("%Y-%m-%d %H:%M:%S"))
+    let now = now.format("%Y-%m-%d %H:%M:%S");
+    if msg.len() <= MAX_MESSAGE {
+        return format!("[{now}] {msg}");
+    }
+    let end = (0..=MAX_MESSAGE).rev().find(|i| msg.is_char_boundary(*i)).unwrap_or(0);
+    format!("[{now}] {}...", &msg[..end])
 }
 
 pub fn line(msg: &str) {
@@ -125,6 +132,18 @@ mod tests {
     fn stamp_format() {
         let t = chrono::Local.with_ymd_and_hms(2026, 10, 25, 14, 3, 22).unwrap();
         assert_eq!(stamp(t, "x"), "[2026-10-25 14:03:22] x");
+    }
+
+    #[test]
+    fn long_messages_are_cut() {
+        let now = chrono::Local::now();
+        let empty = stamp(now, "").len();
+        assert_eq!(stamp(now, &"x".repeat(MAX_MESSAGE)).len(), empty + MAX_MESSAGE);
+        let long = stamp(now, &"è".repeat(MAX_MESSAGE));
+        assert_eq!(long.len(), empty + MAX_MESSAGE + 3);
+        // A character is never cut in half.
+        let long = stamp(now, &format!("x{}", "è".repeat(MAX_MESSAGE)));
+        assert!(long.ends_with("è..."));
     }
 
     #[test]

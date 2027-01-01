@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "altkeeper"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "axum",
  "base64 0.21.7",
@@ -85,6 +85,7 @@ dependencies = [
  "idevice",
  "isideload",
  "isideload-p12-keystore",
+ "libc",
  "mdns-sd",
  "omnisette",
  "plist",
@@ -94,6 +95,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "tao",
  "tauri-winrt-notification",
  "tempfile",
