@@ -433,13 +433,6 @@ fn should_hash_resource(relative: &str, executable: &str) -> bool {
         return false;
     }
 
-    if let Some(rest) = relative.strip_prefix("Watch/")
-        && let Some((folder, _)) = rest.split_once('/')
-        && folder.ends_with(".app")
-    {
-        return false;
-    }
-
     for nested_root in ["Frameworks/", "PlugIns/"] {
         if let Some(rest) = relative.strip_prefix(nested_root)
             && rest.contains('/')
@@ -740,6 +733,9 @@ mod tests {
         fs::create_dir_all(test_root.join("Watch/data")).unwrap();
         fs::write(test_root.join("Watch/data/a.png"), b"image").unwrap();
         plist::to_file_xml(test_root.join("Watch/data/Info.plist"), &Dictionary::new()).unwrap();
+        // Named like an app, but not a bundle.
+        fs::create_dir_all(test_root.join("Watch/Assets.app")).unwrap();
+        fs::write(test_root.join("Watch/Assets.app/a.png"), b"image").unwrap();
 
         let mut settings = BundleSigningSettings::new("TEAM123", Dictionary::new(), None);
         settings
@@ -761,6 +757,7 @@ mod tests {
             "Watch/Watch.app/embedded.mobileprovision",
             "Watch/Watch.app/_CodeSignature/CodeResources",
             "Watch/data/a.png",
+            "Watch/Assets.app/a.png",
             "Watch/data/Info.plist",
         ] {
             assert!(files2.contains_key(sealed), "{sealed}");

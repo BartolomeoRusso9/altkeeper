@@ -78,8 +78,9 @@ impl Bundle {
                         && entry.path().extension().is_some_and(|ext| ext == "app")
                         && isideload_vfs::fs::metadata(&entry.path().join("Info.plist")).is_ok()
                 })
-                .filter_map(|entry| Bundle::new(entry.path()).ok())
-                .collect()
+                // The signer would still find a Watch app dropped here: fail instead.
+                .map(|entry| Bundle::new(entry.path()))
+                .collect::<Result<Vec<_>, _>>()?
         } else {
             Vec::new()
         };

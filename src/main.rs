@@ -559,7 +559,7 @@ async fn cmd_renew(
         ));
         let new = apple::download_profile(&mut sess, &team, &app).await?;
         let (mut bytes, mut expected) = verify_download(new, &team_id, bundle, say)?;
-        let required =
+        let mut required =
             profile::required_entitlements(bundle, &mine, installed.as_ref(), &team_id);
         let missing = required.missing_from(&expected.entitlements);
         if !missing.is_empty() {
@@ -567,6 +567,8 @@ async fn cmd_renew(
                 format!("      nel nuovo profilo manca {missing}: ripristino sull'App ID..."),
                 format!("      new profile lacks {missing}: restoring it on the App ID...")
             ));
+            // Assignment replaces the App ID's groups: keep the ones it already has.
+            required.app_groups.extend(expected.entitlements.app_groups.iter().cloned());
             let needed = profile::RequiredEntitlements {
                 app_groups: required.app_groups.clone(),
                 increased_memory_limit: missing.increased_memory_limit,
