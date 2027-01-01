@@ -8,7 +8,7 @@
   now a limit on open connections, on the size of parsed requests and log lines, and on the memory
   all uploads use together: 1 GB, or on Linux half of the memory of the container or machine if that
   is less. An upload that stops for 30 seconds is closed. An IPA larger than the limit is refused, so
-  a container with 256 MB accepts apps up to 128 MB from AltStore.
+  a container with 256 MB accepts apps up to 128 MB from AltStore. Reported by @dpfkdlemtp.
 
 ## 0.7.2
 

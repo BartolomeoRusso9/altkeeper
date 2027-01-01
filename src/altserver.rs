@@ -222,6 +222,8 @@ pub fn start(port: u16, phone: Option<SocketAddr>) -> Result<u16, String> {
             format!("AltServer: cannot listen on port {port}: {e}")
         )
     })?;
+    #[cfg(target_os = "linux")]
+    limit_system_memory(&listener);
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let id = server_id()?;
     // Without multicast (some containers, or port 5353 already taken) AltServer can still be
@@ -279,6 +281,24 @@ pub fn start(port: u16, phone: Option<SocketAddr>) -> Result<u16, String> {
         }
     });
     Ok(port)
+}
+
+/// Memory outside our own buffers that still counts towards the limit of a container.
+#[cfg(target_os = "linux")]
+fn limit_system_memory(listener: &TcpListener) {
+    // Data waiting to be read: by default it can grow to 32 MB for each connection, which
+    // inherits this setting from the listener.
+    const RECEIVE_BUFFER: usize = 256 * 1024;
+    if let Err(e) = socket2::SockRef::from(listener).set_recv_buffer_size(RECEIVE_BUFFER) {
+        log(&format!("AltServer: cannot limit the receive buffer: {e}"));
+    }
+    // glibc keeps freed buffers of up to 32 MB for later use once it has seen a few. With a
+    // fixed threshold large ones always go back to the system.
+    #[cfg(target_env = "gnu")]
+    // SAFETY: mallopt only changes a setting of the allocator, and may be called at any time.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
 }
 
 /// Identificativo stabile del server (32 caratteri esadecimali casuali), in `state/altserver-id`.
@@ -751,7 +771,10 @@ async fn enable_unsigned_code_execution(ctx: &Ctx, req: &Value) -> Value {
 
 async fn send(wr: &Rc<tokio::sync::Mutex<OwnedWriteHalf>>, v: &Value) -> Result<(), String> {
     let mut g = wr.lock().await;
-    write_frame(&mut *g, v).await
+    // A client that never reads must not keep its connection open forever.
+    tokio::time::timeout(IO_TIMEOUT, write_frame(&mut *g, v))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 async fn phone_link(ctx: &Ctx) -> Result<phone::PhoneLink, i32> {

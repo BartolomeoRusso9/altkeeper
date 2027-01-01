@@ -67,6 +67,11 @@ omnisette = { git = "https://github.com/SideStore/apple-private-apis.git", rev =
 sha2 = "0.10"
 uuid = "1"
 
+# Memory limits of the AltServer listener.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+socket2 = "0.6"
+
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8"
 winreg = "0.56"
