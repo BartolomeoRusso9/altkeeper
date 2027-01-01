@@ -5,6 +5,7 @@ use crate::dev::{
     normalize_app_names,
     teams::DeveloperTeam,
 };
+use plist::Value;
 use plist_macro::plist;
 use rootcause::prelude::*;
 use serde::Deserialize;
@@ -91,6 +92,35 @@ pub trait AppGroupsApi {
             )
             .await
             .context("Failed to assign developer app group")?;
+
+        Ok(())
+    }
+
+    /// Assigns all the groups in one request: it replaces the App ID's current set.
+    async fn assign_app_groups(
+        &mut self,
+        team: &DeveloperTeam,
+        app_groups: &[AppGroup],
+        app_id: &AppId,
+        device_type: impl Into<Option<DeveloperDeviceType>> + Send,
+    ) -> Result<(), Report> {
+        let groups: Vec<Value> = app_groups
+            .iter()
+            .map(|g| Value::String(g.application_group.clone()))
+            .collect();
+        let body = plist!(dict {
+            "teamId": &team.team_id,
+            "applicationGroups": groups,
+            "appIdId": &app_id.app_id_id,
+        });
+
+        self.developer_session()
+            .send_dev_request_no_response(
+                &dev_url("assignApplicationGroupToAppId", device_type),
+                body,
+            )
+            .await
+            .context("Failed to assign developer app groups")?;
 
         Ok(())
     }

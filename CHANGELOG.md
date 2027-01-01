@@ -15,6 +15,10 @@
   the one requested. Ported from @hbq0405's altkeeper-zh.
 - **`-20970` shown as "Incorrect Apple ID or password"**: the dashboard now says that Apple rejected
   the request and that the password may be correct (#54). Ported from @hbq0405's altkeeper-zh.
+- **Renewed apps no longer lose App Groups or the increased memory limit**, which left them unable
+  to launch (#50). Renewal restores the capability on the App ID and does not install a profile
+  that still lacks it. The next renewal also repairs apps already affected, if their App ID and the
+  profiles or installed app on the iPhone still show what they need.
 
 ## 0.7.1
 

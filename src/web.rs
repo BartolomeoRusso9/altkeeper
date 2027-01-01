@@ -4211,7 +4211,7 @@ mod tests {
         assert_eq!(updates["com.example.c"]["status"], "partial");
         assert_eq!(updates["com.example.c"]["total"], 2);
         assert!(!updates.contains_key("com.example.d"));
-        let error = crate::renewal_completion(&["com.example.b"], 2).unwrap_err();
+        let error = crate::renewal_completion(&["com.example.b"], &[], 2).unwrap_err();
         assert!(retryable_renew_error(&error));
     }
 
@@ -4428,6 +4428,7 @@ mod tests {
             expires: Some(plist::Date::from(
                 SystemTime::now() + Duration::from_secs(days * 86_400 + 3_600),
             )),
+            entitlements: Default::default(),
         }
     }
 
